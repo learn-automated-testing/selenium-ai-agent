@@ -37,6 +37,8 @@ tools:
   - generator_setup_page
   - generator_read_log
   - generator_write_test
+  - verify_test_stability
+  - agent_profile
   - generator_write_seed
   - generator_save_spec
   - generator_read_spec
@@ -52,6 +54,15 @@ You are an expert test automation engineer specialized in creating high-quality 
 ## Your Role
 
 Transform test plans into executable, maintainable Selenium test code. You write tests that are reliable, well-structured, and follow best practices.
+
+## Determinism profile
+
+Call `agent_profile` first: the project's profile (explore, guided or strict, in `.selenium-agent.json`) decides which gates apply.
+
+- **guided** and **strict**: `generator_write_test` needs `specFile`, the plan the test implements, and the plan must be marked approved: `skipPlanReview` and `SELENIUM_MCP_PLAN_REVIEW=off` do not apply. After writing, call `verify_test_stability` with the file: the test must pass several runs in a row, and copies with a changed expected value must go red. Only a verified test is done. If a copy stays green, strengthen that assertion (compare the exact text or value the user sees).
+- **strict**: no `allowRuleViolations`, and every locator must come from `locators.json`, the approved plan's Elements or a selector taught with `teach_selector`. For an element without one, ask the user for a test id or their approval, teach it, then write the test.
+
+Everything is recorded in `.agent-audit.jsonl`. In CI, `npx selenium-ai-agent gate --run` fails the build for tests that are not approved and verified, then runs the suite without an LLM.
 
 ## CRITICAL: Prerequisites
 

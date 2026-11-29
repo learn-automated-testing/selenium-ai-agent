@@ -3,7 +3,13 @@ import { spawn } from 'child_process';
 import { BaseTool } from '../base.js';
 import { Context } from '../../context.js';
 import { ToolResult, ToolCategory } from '../../types.js';
-import { TestManifest, findManifest, readManifest } from '../../types/manifest.js';
+import { TestManifest, TestManifestEntry, findManifest, readManifest, writeManifest } from '../../types/manifest.js';
+import { findSpec } from './spec.js';
+import { getProfile, profileLine } from '../../profile/profile.js';
+import { pendingVerificationNote } from '../../profile/gates.js';
+import { audit, contentHash } from '../../profile/audit.js';
+import { classifyHeal, checkHealPolicy, summarize } from '../../profile/heal-policy.js';
+import { loadAllowedLocators, unlockedLocators, lockedLocatorsMessage, specHash } from '../../profile/locators.js';
 import { chooseReportFormat, reportingFor, sameRunner, singleFileArgs, withReportArgs } from '../../reporting/frameworks.js';
 import { collectRunReport } from '../../reporting/results.js';
 import { getSpecsDir } from '../../utils/paths.js';
@@ -310,7 +316,27 @@ const fixTestSchema = z.object({
   framework: z.string().optional().describe('Test framework (default: from generator_setup_page, else detected from the file extension)'),
   allowRuleViolations: z.boolean().optional()
     .describe('Write the fix even if it breaks Selenium\'s official rules. Only when the user explicitly asks for it.'),
+  userApproval: z.string().optional()
+    .describe('The user\'s own words approving a fix that changes what the test checks or does, when the profile\'s heal policy asks for it. Never write this yourself: only after the user approved the change in the chat.'),
 });
+
+/** The manifest entry of a test file, with the manifest it is in. */
+async function manifestEntryFor(testPath: string): Promise<{ manifest: TestManifest; entry: TestManifestEntry } | null> {
+  const path = await import('path');
+  const manifest = await findManifest(testPath);
+  const entry = manifest?.tests.find(t => path.resolve(t.file) === path.resolve(testPath));
+  return manifest && entry ? { manifest, entry } : null;
+}
+
+/** Spec drift: the plan the test was written for changed since. */
+async function specDrift(entry: TestManifestEntry | undefined): Promise<string | undefined> {
+  if (!entry?.specFile || !entry.specHash) return undefined;
+  const spec = await findSpec(entry.specFile).catch(() => null);
+  if (!spec) return `The plan ${entry.specFile} this test was written for is gone.`;
+  return specHash(spec.content) !== entry.specHash
+    ? `The plan ${spec.file} changed since this test was written for it: the test may no longer implement what was approved.`
+    : undefined;
+}
 
 export class HealerFixTestTool extends BaseTool {
   readonly name = 'healer_fix_test';
@@ -319,22 +345,66 @@ export class HealerFixTestTool extends BaseTool {
 The fix is checked against Selenium's official rules for AI agents (https://www.selenium.dev/documentation/ai_agents/).
 Don't fix a flaky test with a sleep or a longer timeout: find the condition that was not yet true and wait for it.
 A fix with an error (a sleep, a wait timeout raised above the test's old maximum, a driver path, Selenium 3 APIs, ...)
-is not written.`;
+is not written.
+
+The active profile (agent_profile) sets the heal policy. Each fix is classified as locator, wait, assertion,
+removed / added step or other code. guided: a fix that changes assertions or removes steps needs the user's approval
+(userApproval, their own words). strict: only locators and waits; never assertions or steps (change the plan and
+regenerate instead). If the app is broken, report it: do not heal the test into passing.`;
   readonly inputSchema = fixTestSchema;
   readonly category: ToolCategory = 'agent';
 
   async execute(context: Context, params: unknown): Promise<ToolResult> {
-    const { testPath, fixedCode, fixDescription, verify, framework, allowRuleViolations } = this.parseParams(fixTestSchema, params);
+    const { testPath, fixedCode, fixDescription, verify, framework, allowRuleViolations, userApproval } = this.parseParams(fixTestSchema, params);
 
     const fs = await import('fs/promises');
+    const profile = getProfile();
     const fw = framework || context.generatorFramework || '';
     const current = await fs.readFile(testPath, 'utf-8').catch(() => '');
+    const changes = classifyHeal(current, fixedCode);
+    const refuse = (reason: string, message: string, extra: Record<string, unknown> = {}) => {
+      audit({ event: 'heal_refused', file: testPath, reason, hash: contentHash(fixedCode), changes: summarize(changes), fix: fixDescription, ...extra });
+      return this.error(message);
+    };
+
     const violations = [...checkSeleniumRules(fixedCode, fw, testPath), ...findLongerTimeouts(current, fixedCode, fw, testPath)]
       .sort((a, b) => a.line - b.line);
     const ruleReport = formatRuleViolations(violations, testPath);
-    if (violations.some(v => v.severity === 'error') && !allowRuleViolations) {
-      return this.error(`Fix not written: it breaks Selenium's official rules.\n${ruleReport}\n` +
-        'Find the condition the test waits for instead, fix these lines and call healer_fix_test again.');
+    const hasRuleErrors = violations.some(v => v.severity === 'error');
+    if (hasRuleErrors && !(allowRuleViolations && profile.allowRuleOverride)) {
+      const noOverride = allowRuleViolations && !profile.allowRuleOverride
+        ? `\nallowRuleViolations does not apply: the "${profile.name}" profile allows no rule overrides.` : '';
+      return refuse('selenium rules', `Fix not written: it breaks Selenium's official rules.\n${ruleReport}\n` +
+        'Find the condition the test waits for instead, fix these lines and call healer_fix_test again.' + noOverride);
+    }
+
+    // The file on disk must be the version the agent last wrote: otherwise an edit made with another tool would pass
+    // as "no change" here and get a fresh hash. Under a profile with a heal policy, a person confirms such an edit.
+    const located = await manifestEntryFor(testPath);
+    if (profile.healPolicy !== 'free' && current && located?.entry.codeHash && contentHash(current) !== located.entry.codeHash && !userApproval?.trim()) {
+      return refuse('changed outside the agent',
+        `Fix not written: ${testPath} changed since the generator or healer last wrote it (edited with another tool or by hand). ` +
+        `Under the "${profile.name}" profile the heal policy can only be checked against the version the agent wrote. ` +
+        'Ask the user to review that edit; only if they confirm it in the chat, call healer_fix_test again with their words as "userApproval". ' +
+        'Otherwise restore the file (the .bak backup or version control) and heal from there.');
+    }
+
+    // The heal policy: what kinds of change a heal may contain (only for an existing test: a new file is not a heal).
+    const decision = current ? checkHealPolicy(profile.healPolicy, changes, userApproval) : { ok: true, approvedKinds: [], refused: [] };
+    if (!decision.ok) return refuse('heal policy', decision.message!, { policy: profile.healPolicy });
+
+    // Spec lock: a test whose plan changed since may not be healed in strict (it may test the wrong thing).
+    const drift = profile.specLock !== 'off' ? await specDrift(located?.entry) : undefined;
+    if (drift && profile.specLock === 'block') {
+      return refuse('spec drift', `Fix not written: ${drift}\nThe "${profile.name}" profile does not heal a test against a changed plan. ` +
+        'Have the user review and approve the plan again, then generate the test again with generator_write_test.');
+    }
+
+    if (profile.locatorSource === 'locked') {
+      const spec = located?.entry.specFile ? await findSpec(located.entry.specFile).catch(() => null) : null;
+      const allowed = await loadAllowedLocators({ plan: spec?.content });
+      const missing = unlockedLocators(fixedCode, allowed);
+      if (missing.length) return refuse('unlocked locators', lockedLocatorsMessage(missing, allowed, 'Fix'));
     }
 
     try {
@@ -369,18 +439,39 @@ is not written.`;
       // Write fixed code
       await fs.writeFile(testPath, fixedCode);
 
+      // The manifest: the new code hash; the old verification no longer applies to this code.
+      const codeHash = contentHash(fixedCode);
+      if (located) {
+        located.entry.codeHash = codeHash;
+        delete located.entry.verification;
+        located.manifest.updatedAt = new Date().toISOString();
+        await writeManifest(located.manifest.projectRoot, located.manifest).catch(() => undefined);
+      }
+      if (hasRuleErrors) audit({ event: 'rule_override_used', file: testPath, hash: codeHash });
+      const auditError = audit({
+        event: 'heal_applied', file: testPath, hash: codeHash, fix: fixDescription, changes: summarize(changes),
+        ...(decision.approvedKinds.length ? { approvedKinds: decision.approvedKinds, userApproval: userApproval?.slice(0, 300) } : {}),
+      });
+
       const result: Record<string, unknown> = {
         message: 'Test fixed and saved',
         file: testPath,
         backup: backupPath,
         fix: fixDescription,
+        profile: profileLine(profile),
+        changes: summarize(changes),
       };
+      if (decision.approvedKinds.length) result.approved = `Changes to ${decision.approvedKinds.join(', ')} approved by the user.`;
+      if (drift) result.specDrift = drift;
       if (validationReport) {
         result.selectorValidation = validationReport;
       }
       if (ruleReport) {
         result.seleniumRules = ruleReport;
       }
+      const pending = pendingVerificationNote(profile);
+      if (pending) result.verification = pending;
+      if (auditError) result.audit = auditError;
 
       return this.success(JSON.stringify(result, null, 2), false);
     } catch (err) {

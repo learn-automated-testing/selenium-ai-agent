@@ -337,6 +337,7 @@ These clients typically allow you to configure auto-approval per tool or per ser
 | `SELENIUM_HEADLESS` | `false` | Run browser in headless mode |
 | `SELENIUM_STEALTH` | `false` | Enable stealth mode (masks basic automation flags; does not get past advanced bot protection such as Cloudflare) |
 | `SELENIUM_MCP_TOOLSETS` | `all` | Comma-separated [tool groups](#tool-groups) to load, e.g. `core,generator,healer` |
+| `SELENIUM_MCP_PROFILE` | from `.selenium-agent.json`, else `explore` | [Determinism profile](#determinism-profiles-explore-guided-strict): `explore`, `guided` or `strict`. Overrides the profile in `.selenium-agent.json` |
 | `SELENIUM_MCP_PLAN_REVIEW` | `required` | `off` turns the test plan review off: the generator then also uses plans nobody approved (faster, riskier) |
 | `SELENIUM_MCP_SPECS_DIR` | `specs` | Folder for the test plans, relative to the project (or absolute). Use e.g. `test-plans` when your project already uses `specs/` for something else |
 | `SELENIUM_ATTACH_CDP` | — | Attach to an already running Chrome at `host:port` (e.g. `127.0.0.1:9222`) instead of launching one |
@@ -379,6 +380,7 @@ Pass env vars in your MCP config:
 npx selenium-ai-agent [flags]
 npx selenium-ai-agent doctor   # run driver/proxy diagnostics and exit
 npx selenium-ai-agent review   # review test plans in your browser: Approve / Request changes, without the AI
+npx selenium-ai-agent gate --run   # CI: fail unless every test is approved and verified, then run the suite (no LLM)
 npx selenium-ai-agent init-agents --loop=claude   # install the planner/generator/healer agents
 npx selenium-ai-agent init-agents --loop=claude --with-rules   # ... plus Selenium's rules in CLAUDE.md
 ```
@@ -389,6 +391,8 @@ npx selenium-ai-agent init-agents --loop=claude --with-rules   # ... plus Seleni
 | `review [folder] [plan] [--no-open] [--port=…]` | Review test plans yourself, without asking the AI: opens the overview of all plans in the folder's `specs/` (default: the project you're in; or one plan) in your browser, with **Approve plan** / **Request changes** per plan. Runs on 127.0.0.1 until Ctrl+C; your AI assistant reads the decision from the plan. With no plans there, it lists the folders that have plans |
 | `init-agents --loop=claude\|vscode\|copilot\|cursor [--server=name] [--with-rules[=...]] [--framework=f]` | Install the test agents for your AI client (see [Test Agents](#test-agents)) and exit; `--with-rules` also writes the [rules for AI agents](#rules-for-ai-agents) into the project |
 | `install claude-desktop\|cursor\|windsurf\|junie [--output-dir=…] [--with-rules[=...]]` | Add the server to the client's (global) config. Plans, tests and reports go to `~/selenium-ai-agent`, or to the folder named with `--output-dir=` (also for an existing setup). For project work use `init-agents` in the project. `--with-rules` also writes the rules into this project's instruction file |
+| `gate [folder] [--run] [--json] [--profile=…]` | CI gate, no LLM: checks every test in `.test-manifest.json` (plan approved and unchanged, file as the agent wrote it, verified with `verify_test_stability`, Selenium's rules, locked locators in strict) and exits 1 when one fails. `--run` then runs the suite once with the manifest's run command. See [Determinism profiles](#determinism-profiles-explore-guided-strict) |
+| `--profile=explore\|guided\|strict` | Use this [determinism profile](#determinism-profiles-explore-guided-strict) (same as `SELENIUM_MCP_PROFILE`) |
 | `--stealth` | Enable stealth mode |
 | `--headless` | Run browser headless |
 | `--no-plan-review` | Turn the test plan review off (same as `SELENIUM_MCP_PLAN_REVIEW=off`) |
@@ -408,11 +412,11 @@ Every tool definition is sent to the model on each request, so loading fewer too
 
 | Group | Tools | Contents |
 |-------|-------|----------|
-| `core` | 38 | Navigation, page analysis, elements, input, mouse, tabs, verification, browser, session, batch, docs (`get_selenium_docs`). Always loaded. |
+| `core` | 39 | Navigation, page analysis, elements, input, mouse, tabs, verification, browser, session, batch, docs (`get_selenium_docs`), `agent_profile`. Always loaded. |
 | `recording` | 4 | Record actions for test generation |
 | `planner` | 3 | Explore an app and save a test plan |
 | `generator` | 6 | Generate tests (pytest, Java, C#, WebdriverIO, …). Also loads `recording`. |
-| `healer` | 6 | Run, debug and fix failing tests; scan existing tests for outdated patterns |
+| `healer` | 7 | Run, debug and fix failing tests; verify tests are stable and fail for the right reason; scan existing tests for outdated patterns |
 | `analyzer` | 6 | Regression risk analysis |
 | `grid` | 14 | Selenium Grid management and parallel execution (needs `SELENIUM_GRID_URL`) |
 
@@ -422,7 +426,7 @@ The default is `all`. For example, browsing and self-healing only:
 "env": { "SELENIUM_MCP_TOOLSETS": "core,healer" }
 ```
 
-## Tools (79)
+## Tools (81)
 
 ### Navigation (5)
 
@@ -535,14 +539,15 @@ The default is `all`. For example, browsing and self-healing only:
 | `generator_save_spec` | Save a structured markdown spec to `<output>/specs/`. |
 | `generator_read_spec` | Read a spec or test plan, by path or by name in `specs/`. Read-only. |
 
-### Test Healer (6)
+### Test Healer (7)
 
 | Tool | Description |
 |------|-------------|
 | `selenium_rules_check` | Scan existing tests (a folder or a file) for Selenium 3 APIs, sleeps, mixed waits, driver managers and paths, the old headless API, absolute XPath, Robot `Sleep`, WebdriverIO `browser.pause()` and removed v10 APIs; lists findings per rule and per file with line numbers. Changes nothing. Used by the migrator. |
 | `healer_run_tests` | Execute tests and return output. Supports manifest mode (reads `.test-manifest.json`) or explicit mode (provide command + args). Runs seed tests first when present. Reads the runner's JUnit XML and returns a `report`: totals, every failure with its message and plan scenario, and how many tests have no approved plan. Writes `reports/junit-plans.xml` (plan, scenario and review status per test) and labels Allure results with the plan (epic), suite (feature) and scenario (story); returns `viewAllure` (`npx allure generate allure-results && npx allure open allure-report`) and writes an `allurerc.mjs` that shows that tree when the project has none. Allure results also get the scenario as the test name, the approved steps and expected results as the description, and a link to the plan. |
 | `healer_debug_test` | Run a single test in verbose mode with detailed output (15KB stdout, 8KB stderr). |
-| `healer_fix_test` | Apply a fix to a test file with `.bak` backup. Supports `verify` (validates selectors in fixed code). |
+| `healer_fix_test` | Apply a fix to a test file with `.bak` backup. Supports `verify` (validates selectors in fixed code). Classifies the fix (locator, wait, assertion, removed or added step, other) and applies the profile's heal policy; `userApproval` carries the user's words when the policy asks for them. |
+| `verify_test_stability` | Runs a test N times in a row (the profile's `stabilityRuns`) and runs copies with one expected value changed that must go red (fails for the right reason; skipped for Java and C#). Stores the result with the file's hash in `.test-manifest.json`. No LLM involved. |
 | `healer_inspect_page` | Inspect current page against expected locators — reports found, missing, and changed elements with suggested updated locators. Use after test failure to understand UI drift. |
 | `browser_generate_locator` | Find an element from a plain description ("search box", "the Add to Cart button of the Mechanical Keyboard") using its text, label, placeholder, test id, kind and surrounding content; returns ready-to-paste locators for JavaScript, Python and Java. Inside web components it returns a `host >>> inner` path with Selenium `shadow_root` code. Read-only. |
 
@@ -563,10 +568,11 @@ The default is `all`. For example, browsing and self-healing only:
 |------|-------------|
 | `batch_execute` | Execute up to 20 tool steps in a single round trip; step arguments can be any JSON (text, numbers, lists). Intermediate steps skip snapshots for speed. |
 
-### Docs (1)
+### Docs and profile (2)
 
 | Tool | Description |
 |------|-------------|
+| `agent_profile` | Show the active [determinism profile](#determinism-profiles-explore-guided-strict) and its rules, or switch it (`set`, with the user's words in `userRequest`). |
 | `get_selenium_docs` | Read the current Selenium (or WebdriverIO) docs as Markdown, from their `llms.txt`: the index, a page by URL or path, or the best page for a topic ("explicit waits"). Only selenium.dev and webdriver.io; cached for a day; falls back to the bundled rules offline. |
 
 ### Grid Management (4)
@@ -747,6 +753,38 @@ npx selenium-ai-agent init-agents --loop=cursor    # .cursor/rules/*.mdc (attach
 
 It reuses the server name from your project's MCP config (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`), or adds a `selenium-mcp` server when there is none; `--server=<name>` overrides it. Run it again after updating to pick up new tools and instructions.
 
+### Determinism profiles (explore, guided, strict)
+
+The AI writes and heals tests; the profile decides how much it may do on its own. Put it in `.selenium-agent.json` in the project (or set `SELENIUM_MCP_PROFILE`, `--profile=`):
+
+```json
+{ "profile": "strict", "overrides": { "stabilityRuns": 3 } }
+```
+
+| Setting | `explore` (default) | `guided` | `strict` |
+|---|---|---|---|
+| Plan approval | as configured (on by default) | required: no `skipPlanReview`, no `SELENIUM_MCP_PLAN_REVIEW=off` | required |
+| Selenium's rules | errors block, `allowRuleViolations` overrides | errors block, override allowed | errors block, no override |
+| Heal policy (`healPolicy`) | `free` | `assertions-need-approval`: a fix that changes an assertion or removes a step needs the user's words (`userApproval`) | `locators-only`: locators and waits; never assertions or steps |
+| Locators (`locatorSource`) | `any` | `any` | `locked`: only `locators.json`, the approved plan's Elements and `teach_selector` |
+| Stability runs (`stabilityRuns`) | 0 | 3 | 5 |
+| Fails for the right reason (`failCheck`) | off | on | on |
+| Plan changed after the test was written (`specLock`) | `off` | `warn` | `block`: no heals, the gate fails |
+| Audit log (`audit`) | off | on | on |
+
+`explore` is exactly the behaviour of earlier versions, so existing setups do not change.
+
+- **Heal policy.** `healer_fix_test` compares the fix with the current test, line by line with locators and timeouts masked, and labels every change: locator, wait, assertion (or expected value), removed step, added step, import or other code. Works for Python, Java, C#, JavaScript/TypeScript and Robot Framework. Reordered lines are not detected.
+- **Fails for the right reason.** `verify_test_stability` writes copies of the test with one expected value changed (`"1 items"` → `"1 items__mutated__"`, never a locator) next to it, runs each, and deletes them. Each copy must go red; one that stays green is an assertion that checks nothing. Java and C# are skipped (a copy would duplicate the class): use PIT or Stryker.NET there.
+- **Verified means this version.** The manifest stores each test's hash; a heal, a regeneration or an edit by hand makes it unverified again.
+- **Audit log.** `.agent-audit.jsonl`: plan approvals (with the user's words), tests written and refused, heals with what kind of change and who approved it, rule overrides, verification results, profile changes.
+- **CI gate.** `npx selenium-ai-agent gate --run` fails the build when a test's plan is not approved or changed since, the file changed outside the agent, the test is not verified for its current content, it breaks Selenium's rules, or (strict) it uses an unlocked locator; then it runs the suite with the manifest's run command. No LLM, no tokens, the same result every time.
+
+```yaml
+# .github/workflows/e2e.yml (excerpt)
+- run: npx selenium-ai-agent gate --run
+```
+
 ### Rules for AI agents
 
 The generator and healer follow the projects' own guides for AI coding agents, and check every test they write against them: [Selenium's](https://www.selenium.dev/documentation/ai_agents/) for Python, Java, C#, JavaScript, Ruby and Robot Framework, [WebdriverIO's](https://webdriver.io/docs/ai-agents) for WebdriverIO. `generator_write_test` and `healer_fix_test` refuse sleeps, driver managers and paths, `DesiredCapabilities`, Selenium 3 APIs, mixed implicit and explicit waits, `browser.pause()` and removed WebdriverIO APIs, and say which line breaks which rule.
@@ -769,7 +807,10 @@ The section names the docs index, the examples, the pinned Selenium version (rea
 ```
 specs/                 # test plans from the planner, read by the generator
 tests/                 # generated tests (+ seed test)
-.test-manifest.json    # framework, run command, seed tests (used by the healer)
+.test-manifest.json    # framework, run command, seed tests (used by the healer); plan and code hashes, verification
+.selenium-agent.json   # determinism profile (optional)
+locators.json          # locked locators for the strict profile (optional)
+.agent-audit.jsonl     # audit log (guided, strict)
 ```
 
 ---

@@ -16,6 +16,24 @@ export interface TestManifestEntry {
   specFile?: string;
   /** The scenario of the plan this file implements, e.g. "1.2" (else found through the plan's "File:" line). */
   scenario?: string;
+  /** Hash of the approved plan when the test was written (spec lock: see src/profile/locators.ts). */
+  specHash?: string;
+  /** Hash of the test file as last written by the generator or healer. */
+  codeHash?: string;
+  /** The last stability verification (verify_test_stability): only valid while codeHash matches the file. */
+  verification?: TestVerification;
+}
+
+export interface TestVerification {
+  /** Hash of the test file that was verified. */
+  codeHash: string;
+  passed: boolean;
+  runs: number;
+  greenRuns: number;
+  /** Fails-for-the-right-reason check: mutants run, mutants that went red, or why it was skipped. */
+  failCheck?: { mutants: number; caught: number; skipped?: string };
+  profile: string;
+  at: string;
 }
 
 export interface SeedTestEntry {

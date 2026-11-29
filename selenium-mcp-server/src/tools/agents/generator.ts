@@ -17,6 +17,10 @@ import { chooseReportFormat, reportingFor, withReportArgs, type ReportFormat } f
 import {
   seleniumRulesFor, checkSeleniumRules, formatRuleViolations, SELENIUM_AI_AGENTS_DOCS,
 } from './selenium-rules.js';
+import { getProfile, profileLine, profileSummary } from '../../profile/profile.js';
+import { checkPlanForProfile, pendingVerificationNote } from '../../profile/gates.js';
+import { audit, contentHash } from '../../profile/audit.js';
+import { loadAllowedLocators, unlockedLocators, lockedLocatorsMessage, specHash } from '../../profile/locators.js';
 
 /** The framework the generator uses when the user names none. */
 export const DEFAULT_FRAMEWORK = 'selenium-python-pytest';
@@ -134,8 +138,10 @@ For Selenium frameworks the result includes Selenium's official rules for AI ass
         plan = { where: found.file, content: found.content };
       } catch { /* not a file: treat the text as the plan */ }
     }
-    const review = checkPlanApproved(plan.content, plan.where, skipPlanReview);
+    const profile = getProfile();
+    const review = checkPlanForProfile(plan.content, plan.where, skipPlanReview, profile);
     if (!review.ok) return this.error(review.message!);
+    if (skipPlanReview && review.status !== 'approved') audit({ event: 'plan_review_skipped', file: plan.where });
     // No framework named: use the project's own language and test runner, else the default.
     const detected = chosen ? null : detectProject(projectRoot || getOutputDir());
     const framework = chosen || detected?.framework || DEFAULT_FRAMEWORK;
@@ -154,6 +160,7 @@ For Selenium frameworks the result includes Selenium's official rules for AI ass
 
     const result = {
       message: 'Test generation session initialized',
+      profile: profileSummary(profile),
       url,
       framework,
       frameworkSource: chosen
@@ -281,12 +288,24 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
       projectRoot: explicitProjectRoot, baseUrl, runCommand, configFile: explicitConfig,
       verify, specFile, allowRuleViolations, skipPlanReview, scenario } = this.parseParams(writeTestSchema, params);
 
+    const profile = getProfile();
+    const refuse = (reason: string, message: string) => {
+      audit({ event: 'test_refused', file: filename, reason, hash: contentHash(testCode) });
+      return this.error(message);
+    };
+
+    let spec: { file: string; content: string } | null = null;
     if (specFile) {
-      const spec = await findSpec(specFile).catch(() => null);
+      spec = await findSpec(specFile).catch(() => null);
       if (spec) {
-        const review = checkPlanApproved(spec.content, spec.file, skipPlanReview);
-        if (!review.ok) return this.error(`Test not written. ${review.message}`);
+        const review = checkPlanForProfile(spec.content, spec.file, skipPlanReview, profile);
+        if (!review.ok) return refuse('plan not approved', `Test not written. ${review.message}`);
+        if (skipPlanReview && review.status !== 'approved') audit({ event: 'plan_review_skipped', file: spec.file });
+      } else if (profile.planApprovalRequired) {
+        return refuse('plan not found', `Test not written: the plan "${specFile}" was not found. The "${profile.name}" profile only writes tests for an approved plan in specs/.`);
       }
+    } else if (profile.planApprovalRequired) {
+      return refuse('no plan', `Test not written: give specFile, the approved plan this test implements. The "${profile.name}" profile only writes tests for an approved plan.`);
     }
     const framework = chosenFramework || context.generatorFramework || DEFAULT_FRAMEWORK;
 
@@ -299,9 +318,20 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
     // Selenium's official rules: errors block the write, warnings are reported.
     const violations = checkSeleniumRules(testCode, framework, filename);
     const ruleReport = formatRuleViolations(violations, filename);
-    if (violations.some(v => v.severity === 'error') && !allowRuleViolations) {
-      return this.error(`Test not written: it breaks Selenium's official rules.\n${ruleReport}\n` +
-        'Fix these lines and call generator_write_test again.');
+    const hasRuleErrors = violations.some(v => v.severity === 'error');
+    if (hasRuleErrors && !(allowRuleViolations && profile.allowRuleOverride)) {
+      const noOverride = allowRuleViolations && !profile.allowRuleOverride
+        ? `\nallowRuleViolations does not apply: the "${profile.name}" profile allows no rule overrides.` : '';
+      return refuse('selenium rules', `Test not written: it breaks Selenium's official rules.\n${ruleReport}\n` +
+        'Fix these lines and call generator_write_test again.' + noOverride);
+    }
+    if (hasRuleErrors) audit({ event: 'rule_override_used', file: filename, hash: contentHash(testCode) });
+
+    // Locked locators: only the ones a person has seen (locators.json, the plan's elements, taught selectors).
+    if (profile.locatorSource === 'locked') {
+      const allowed = await loadAllowedLocators({ plan: spec?.content });
+      const missing = unlockedLocators(testCode, allowed);
+      if (missing.length) return refuse('unlocked locators', lockedLocatorsMessage(missing, allowed, 'Test'));
     }
 
     try {
@@ -331,6 +361,7 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
       const testPath = path.join(testsDir, filename);
       validateOutputPath(testPath, unrestricted);
       await fs.writeFile(testPath, testCode);
+      const lockFields = { codeHash: contentHash(testCode), ...(spec ? { specHash: specHash(spec.content) } : {}) };
 
       // Clear action history after generating
       context.clearRecording();
@@ -356,15 +387,20 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
         manifest.configFile = detectedConfig || manifest.configFile;
         manifest.updatedAt = new Date().toISOString();
 
-        // Add test file if not already listed
-        if (!manifest.tests.some(t => t.file === testPath)) {
+        // Add test file if not already listed; a rewritten file gets the new hashes and loses its old verification.
+        const listed = manifest.tests.find(t => t.file === testPath);
+        if (!listed) {
           manifest.tests.push({
             file: testPath,
             framework,
             createdAt: new Date().toISOString(),
             specFile,
             ...(scenario ? { scenario } : {}),
+            ...lockFields,
           });
+        } else {
+          Object.assign(listed, { framework, ...(specFile ? { specFile } : {}), ...(scenario ? { scenario } : {}), ...lockFields });
+          delete listed.verification;
         }
       } else {
         // Create new manifest
@@ -382,12 +418,17 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
             createdAt: new Date().toISOString(),
             specFile,
             ...(scenario ? { scenario } : {}),
+            ...lockFields,
           }],
           updatedAt: new Date().toISOString(),
         };
       }
 
       const manifestPath = await writeManifest(projectRoot, manifest);
+      const auditError = audit({
+        event: 'test_written', file: testPath, hash: lockFields.codeHash,
+        ...(spec ? { specFile: spec.file, specHash: lockFields.specHash } : {}),
+      });
 
       const result: Record<string, unknown> = {
         message: 'Test code saved successfully',
@@ -405,6 +446,10 @@ With specFile, the plan must be approved by the user: a test for a draft plan is
         result.specFile = specFile;
       }
       result.seleniumRules = ruleReport ?? 'Follows Selenium\'s official rules for AI agents';
+      result.profile = profileLine(profile);
+      const pending = pendingVerificationNote(profile);
+      if (pending) result.verification = pending;
+      if (auditError) result.audit = auditError;
 
       return this.success(JSON.stringify(result, null, 2), false);
     } catch (err) {

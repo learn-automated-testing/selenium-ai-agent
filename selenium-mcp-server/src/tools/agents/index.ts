@@ -9,3 +9,7 @@ export { HealerRunTestsTool, HealerDebugTestTool, HealerFixTestTool, BrowserGene
 
 // Spec tools
 export { GeneratorSaveSpecTool, GeneratorReadSpecTool } from './spec.js';
+
+// Determinism profiles: the active profile and test verification
+export { AgentProfileTool } from './profile-tool.js';
+export { VerifyTestStabilityTool } from './verify.js';

@@ -1,6 +1,6 @@
 {
   "name": "selenium-ai-agent",
-  "version": "3.8.1",
+  "version": "3.9.0",
   "description": "Selenium MCP server and AI test agents: plan, review, generate and heal Selenium tests from a prompt, with JUnit and Allure reports linked to the approved test plan. Python (pytest) by default; Java, C#, JS/TS, WebdriverIO, Robot Framework; Selenium Grid. For Claude Code, Claude Desktop, VS Code and Cursor.",
   "mcpName": "io.github.learn-automated-testing/selenium-ai-agent",
   "type": "module",
@@ -67,7 +67,9 @@
     "selenium-ai",
     "ai-test-automation",
     "selenium-webdriver",
-    "test-report"
+    "test-report",
+    "deterministic-testing",
+    "mutation-testing"
   ],
   "author": "R. van der Horst",
   "license": "MIT",

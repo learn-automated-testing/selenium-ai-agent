@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.9.0] - 2026-11-29
 
 ### New Features
 
@@ -20,6 +20,11 @@
 
 - **One name: Selenium AI Agent.** New setups use the config key `selenium-ai-agent` (`install`, `init-agents`, the docs and the VS Code / Cursor install buttons); an existing `selenium-mcp` entry keeps working and is updated in place. The server reports itself as `selenium-ai-agent` with its real version (it said `selenium-mcp` 2.0.0). Docs no longer say "Selenium MCP Server".
 - Removed leftovers of the first, Python-based version: `npm-wrapper/` and the installation and deployment guides for the `ai-agent-selenium` package.
+
+### Fixes
+
+- **Windows: the healer no longer hangs.** Looking up `.test-manifest.json` walked up the folders until it reached `/`, which never happens on Windows (`C:\`), so `healer_fix_test` and `healer_run_tests` hung when there was no manifest.
+
 
 ## [3.8.1] - 2026-11-22
 

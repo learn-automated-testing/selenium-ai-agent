@@ -13,7 +13,7 @@ import { GeneratorWriteTestTool } from '../tools/agents/generator.js';
 import { HealerFixTestTool } from '../tools/agents/healer.js';
 import { VerifyTestStabilityTool, type Runner } from '../tools/agents/verify.js';
 import { AgentProfileTool } from '../tools/agents/profile-tool.js';
-import { readManifest } from '../types/manifest.js';
+import { readManifest, findManifest } from '../types/manifest.js';
 
 const ctx = { generatorFramework: undefined, clearRecording: () => undefined } as never;
 
@@ -156,12 +156,19 @@ describe('determinism profiles', () => {
     });
   });
 
+  describe('manifest lookup', () => {
+    it('stops at the filesystem root when there is no manifest (C:\\ on Windows, / elsewhere)', async () => {
+      expect(await findManifest(path.join(root, 'tests', 'test_cart.py'))).to.equal(null);
+    });
+  });
+
   describe('mutants', () => {
     it('changes the expected value, never the locator', () => {
       const [m] = assertionMutants(TEST, 'test_cart.py');
       expect(m.after).to.equal('assert cart.text == "1 items__mutated__"');
       expect(assertionMutants('assert d.find_element(By.ID, "q").text == "ok"', 'test.py')[0].after).to.include('By.ID, "q"').and.include('"ok__mutated__"');
-      expect(mutantPath('/p/tests/test_cart.py', 1)).to.equal('/p/tests/test_cart__mutant1.py');
+      const testPath = path.join(root, 'tests', 'test_cart.py');
+      expect(mutantPath(testPath, 1)).to.equal(path.join(root, 'tests', 'test_cart__mutant1.py'));
       expect(mutantsSupported('selenium-java-maven', 'CartTest.java').ok).to.equal(false);
     });
   });

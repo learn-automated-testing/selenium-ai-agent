@@ -49,6 +49,8 @@ import {
   HealerInspectPageTool,
   GeneratorSaveSpecTool,
   GeneratorReadSpecTool,
+  AgentProfileTool,
+  VerifyTestStabilityTool,
 } from './agents/index.js';
 
 // Analyzer tools
@@ -160,6 +162,9 @@ export async function getAllTools(): Promise<BaseTool[]> {
 
       // Docs (1): current Selenium / WebdriverIO documentation from their llms.txt
       new GetSeleniumDocsTool(),
+
+      // Determinism profile (1): which rules apply (explore / guided / strict)
+      new AgentProfileTool(),
     ],
 
     // Recording (4)
@@ -195,6 +200,7 @@ export async function getAllTools(): Promise<BaseTool[]> {
       new HealerRunTestsTool(),
       new HealerDebugTestTool(),
       new HealerFixTestTool(),
+      new VerifyTestStabilityTool(),
       new BrowserGenerateLocatorTool(),
       new HealerInspectPageTool(),
     ],

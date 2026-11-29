@@ -96,6 +96,45 @@ if (args[0] === 'review') {
   await new Promise(() => undefined);
 }
 
+if (args[0] === 'gate') {
+  // CI gate, no LLM: is every test what was approved and verified? Exit 1 when not. --run also runs the suite once.
+  const { resolve: resolvePath } = await import('node:path');
+  const value = (flag: string) => args.find(a => a.startsWith(`--${flag}=`))?.slice(flag.length + 3);
+  const positional = args.slice(1).filter(a => !a.startsWith('--'));
+  const dir = resolvePath(positional[0] ?? value('output-dir') ?? (process.env.SELENIUM_MCP_OUTPUT_DIR || process.cwd()));
+  process.env.SELENIUM_MCP_OUTPUT_DIR = dir;
+  if (value('specs-dir')) process.env.SELENIUM_MCP_SPECS_DIR = value('specs-dir');
+  if (value('profile')) process.env.SELENIUM_MCP_PROFILE = value('profile');
+  const { runGate, formatGate } = await import('../src/profile/ci-gate.js');
+  let report;
+  try {
+    report = await runGate(dir);
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(2);
+  }
+  if (args.includes('--json')) console.log(JSON.stringify(report, null, 2));
+  else console.log(formatGate(report, dir));
+  if (report.level === 'fail') process.exit(1);
+  if (args.includes('--run')) {
+    const { readManifest } = await import('../src/types/manifest.js');
+    const manifest = await readManifest(dir);
+    if (!manifest?.runCommand) {
+      console.error('No runCommand in .test-manifest.json: nothing to run.');
+      process.exit(1);
+    }
+    const { spawnSync } = await import('node:child_process');
+    const { commandLine } = await import('../src/tools/agents/healer.js');
+    const line = commandLine(manifest.runCommand.command, manifest.runCommand.args);
+    console.log(`\nRunning the suite (no LLM): ${line}\n`);
+    // The project's own run command from its manifest, on the CI machine: what the gate is for.
+    // nosemgrep: javascript.lang.security.detect-child-process.detect-child-process
+    const run = spawnSync(line, { shell: true, stdio: 'inherit', cwd: manifest.projectRoot || dir });
+    process.exit(run.status ?? 1);
+  }
+  process.exit(0);
+}
+
 if (args[0] === 'doctor') {
   const { runDoctor, formatDoctorReport } = await import('../src/doctor.js');
   const report = await runDoctor();
@@ -133,6 +172,10 @@ for (const arg of args) {
       process.env.SELENIUM_MCP_OUTPUT_MODE = 'stdout';
       break;
     default:
+      if (arg.startsWith('--profile=')) {
+        process.env.SELENIUM_MCP_PROFILE = arg.slice('--profile='.length);
+        break;
+      }
       if (arg.startsWith('--specs-dir=')) {
         process.env.SELENIUM_MCP_SPECS_DIR = arg.slice('--specs-dir='.length);
         break;

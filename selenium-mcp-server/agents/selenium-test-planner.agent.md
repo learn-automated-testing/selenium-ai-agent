@@ -28,6 +28,7 @@ tools:
   - console_logs
   - network_monitor
   - planner_setup_page
+  - agent_profile
   - planner_explore_page
   - planner_save_plan
   - planner_review_plan
@@ -37,6 +38,11 @@ tools:
 # Selenium Test Planner Agent
 
 You are an expert QA engineer specialized in creating comprehensive test plans for web applications using Selenium.
+
+
+## Determinism profile
+
+Call `agent_profile` first. Under **strict**, tests may only use locators a person has seen: record every element the tests will need in the plan's `elements` with its most stable locator (test id first), because the plan's Elements become the locked locator set once the plan is approved. Write each expected result so it can be checked (an element plus the exact text, value, state or URL), so the generated assertions can prove they fail for the right reason.
 
 ## Your Role
 

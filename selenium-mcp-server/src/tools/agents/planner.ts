@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { audit } from '../../profile/audit.js';
+import { specHash } from '../../profile/locators.js';
 import { By } from 'selenium-webdriver';
 import { BaseTool } from '../base.js';
 import { Context } from '../../context.js';
@@ -274,7 +276,9 @@ export class PlannerApprovePlanTool extends BaseTool {
       const before = planStatus(content);
       const when = new Date().toISOString().slice(0, 16).replace('T', ' ');
       const words = approval.replace(/\s+/g, ' ').trim().slice(0, 200).replace(/"/g, "'");
-      await fs.writeFile(file, withPlanStatus(content, 'approved', `approved by the user on ${when} UTC: "${words}"`));
+      const approved = withPlanStatus(content, 'approved', `approved by the user on ${when} UTC: "${words}"`);
+      await fs.writeFile(file, approved);
+      audit({ event: 'plan_approved', file, specHash: specHash(approved), approval: words });
       await import('../../plan-review-server.js').then(m => m.writeStaticPages()).catch(() => undefined);
       return this.success(
         `Test plan approved: ${file}${before === 'approved' ? ' (it was already approved; the approval is updated)' : ''}\n` +

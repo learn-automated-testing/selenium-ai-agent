@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### New Features
+
+- **Determinism profiles: `explore`, `guided`, `strict`.** One setting in `.selenium-agent.json` (or `SELENIUM_MCP_PROFILE`, `--profile=`) decides how much the AI may do on its own. `explore` is today's behaviour and stays the default.
+  - **Heal policy.** `healer_fix_test` labels every change in a fix: locator, wait, assertion, removed or added step, other code. `guided`: changing an assertion or removing a step needs the user's own words (`userApproval`). `strict`: only locators and waits, never what the test checks or does. A broken app can no longer be healed into a green test.
+  - **`verify_test_stability`** (new tool): N green runs in a row, plus copies with one expected value changed that must go red (fails for the right reason). The result is stored with the file's hash; any change to the test makes it unverified again.
+  - **Approved plans only** (`guided`, `strict`): `generator_write_test` needs `specFile`, and `skipPlanReview` / `SELENIUM_MCP_PLAN_REVIEW=off` do not apply.
+  - **Spec lock**: the approved plan's hash is stored with each test; a plan changed afterwards is reported (`guided`) or blocks heals and the gate (`strict`).
+  - **Locked locators** (`strict`): tests may only use locators from `locators.json`, the approved plan's Elements or `teach_selector`.
+  - **No rule overrides** (`strict`): `allowRuleViolations` is ignored.
+  - **Audit log** (`guided`, `strict`): `.agent-audit.jsonl` with every approval, write, refusal, heal and verification.
+  - **`agent_profile`** (new tool): shows the active profile and its rules; switches it only with the user's words, and says what a looser profile turns off.
+  - **`npx selenium-ai-agent gate [--run]`**: a CI gate without an LLM. Fails when a test is not approved, not verified for its current content, changed outside the agent, breaks Selenium's rules or uses an unlocked locator; `--run` then runs the suite.
+  - The planner, generator and healer agents know the profiles (run `init-agents` again to update them).
+
 ### Changes
 
 - **One name: Selenium AI Agent.** New setups use the config key `selenium-ai-agent` (`install`, `init-agents`, the docs and the VS Code / Cursor install buttons); an existing `selenium-mcp` entry keeps working and is updated in place. The server reports itself as `selenium-ai-agent` with its real version (it said `selenium-mcp` 2.0.0). Docs no longer say "Selenium MCP Server".

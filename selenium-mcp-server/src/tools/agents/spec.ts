@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { getProfile } from '../../profile/profile.js';
+import { checkPlanForProfile } from '../../profile/gates.js';
 import { BaseTool } from '../base.js';
 import { Context } from '../../context.js';
 import { ToolResult, ToolCategory } from '../../types.js';
@@ -101,7 +103,7 @@ has reviewed and approved it (planner_approve_plan).`;
     const { specFile, skipPlanReview } = this.parseParams(readSpecSchema, params);
     try {
       const { file, content } = await findSpec(specFile);
-      const review = checkPlanApproved(content, file, skipPlanReview);
+      const review = checkPlanForProfile(content, file, skipPlanReview, getProfile());
       if (!review.ok) return this.error(review.message!);
       return this.success(JSON.stringify({
         message: 'Spec loaded',

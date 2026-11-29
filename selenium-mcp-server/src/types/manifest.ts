@@ -98,14 +98,16 @@ export async function findManifest(startPath: string): Promise<TestManifest | nu
   const fs = await import('fs/promises');
   const path = await import('path');
 
+  // Walk up to the filesystem root: "/" on macOS and Linux, "C:\" (or "\\server\share\") on Windows.
+  // The root is where dirname() stops changing; comparing with "/" looped forever on Windows.
   let dir = path.dirname(path.resolve(startPath));
-  const root = '/';
-  while (dir !== root) {
+  for (;;) {
     try {
       const content = await fs.readFile(path.join(dir, MANIFEST_FILENAME), 'utf-8');
       return JSON.parse(content) as TestManifest;
     } catch { /* not found, keep walking */ }
-    dir = path.dirname(dir);
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
   }
-  return null;
 }

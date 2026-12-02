@@ -182,6 +182,20 @@ describe('plan review pages', () => {
       expect((await new GeneratorReadSpecTool().execute({} as never, { specFile: 'login' })).isError).to.not.equal(true);
     });
 
+    it('under guided, every decision in the review page goes into the audit log', async () => {
+      fs.writeFileSync(path.join(dir, '.selenium-agent.json'), JSON.stringify({ profile: 'guided' }));
+      await save();
+      await ensureReviewServer();
+      const url = await decisionUrl();
+      await post(url, { decision: 'changes', comments: [{ test: '1.1', text: 'Check the error text' }] });
+      await post(url, { decision: 'approve' });
+      await post(url, { decision: 'reopen' });
+      const log = fs.readFileSync(path.join(dir, '.agent-audit.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      expect(log.map(e => e.event)).to.deep.equal(['plan_changes_requested', 'plan_approved', 'plan_reopened']);
+      expect(log[1]).to.include({ approval: 'in the review page', profile: 'guided' });
+      expect(log[1].specHash).to.be.a('string');
+    });
+
     it('Request changes needs a comment and writes them into the plan; the generator refuses it', async () => {
       await save();
       await ensureReviewServer();

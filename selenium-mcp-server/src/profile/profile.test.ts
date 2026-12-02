@@ -124,6 +124,29 @@ describe('determinism profiles', () => {
       expect(summarize(classifyHeal(robot, robot.replace('id=login', 'css:[data-testid="login"]')))).to.deep.equal({ locator: 1 });
       expect(summarize(classifyHeal(robot, robot.replace('Welcome', 'Hello')))).to.deep.equal({ assertion: 2 });
     });
+    it('sees an expected value inside a wait as an assertion, not as a wait', () => {
+      const t = [
+        'def test_add_from_grid(shop):',
+        '    shop.add_to_cart(2)',
+        '    shop.wait_for_cart(1, "$89.99")',
+        '    WebDriverWait(shop.driver, 10).until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, \'[data-testid="cart-button"]\'), "1 items"))',
+      ].join('\n');
+      // The cart bug healed into a green test: the expected count and price change inside a wait helper.
+      const healed = classifyHeal(t, t.replace('shop.wait_for_cart(1, "$89.99")', 'shop.wait_for_cart(0, "$0.00")'));
+      expect(summarize(healed)).to.deep.equal({ assertion: 1 });
+      expect(checkHealPolicy('locators-only', healed).ok).to.equal(false);
+      expect(checkHealPolicy('assertions-need-approval', healed).ok).to.equal(false);
+      expect(summarize(classifyHeal(t, t.replace('"1 items")', '"0 items")')))).to.deep.equal({ assertion: 1 });
+      expect(summarize(classifyHeal(t, t.replace('    shop.wait_for_cart(1, "$89.99")\n', '')))).to.deep.equal({ assertion: 1 });
+      // Timeouts and locators in a wait stay a wait.
+      expect(summarize(classifyHeal(t, t.replace('WebDriverWait(shop.driver, 10)', 'WebDriverWait(shop.driver, 8)')))).to.deep.equal({ wait: 1 });
+      expect(summarize(classifyHeal(t, t.replace('[data-testid="cart-button"]', '#cart')))).to.deep.equal({ wait: 1 });
+    });
+    it('sees a locator change through a test-id helper as a locator change', () => {
+      const t = 'def test_order(shop):\n    shop.click((By.ID, "placeOrderBtn"))\n    assert not shop.driver.find_elements(By.ID, "success")';
+      const fixed = 'def test_order(shop):\n    shop.click(tid("place-order"))\n    assert not shop.driver.find_elements(*tid("payment-success"))';
+      expect(summarize(classifyHeal(t, fixed))).to.deep.equal({ locator: 2 });
+    });
     it('applies the policies', () => {
       const assertion = classifyHeal(TEST, TEST.replace('"1 items"', '"0 items"'));
       expect(checkHealPolicy('free', assertion).ok).to.equal(true);

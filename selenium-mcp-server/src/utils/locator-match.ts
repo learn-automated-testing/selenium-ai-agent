@@ -81,13 +81,28 @@ const labelOf = (el) => {
   const wrapping = el.closest('label');
   return clean(el.getAttribute('aria-label') || (byFor && textOf(byFor)) || (wrapping && textOf(wrapping)) || '');
 };
+// Elements that look the same as el: same tag, same own text ("Add to Cart" in every product card).
+const twinsIn = (root, el, own) => {
+  for (const o of root.querySelectorAll(el.tagName)) if (o !== el && textOf(o) === own) return true;
+  return false;
+};
+// The text around an element, with spaces between elements ("Mechanical Keyboard Electronics", not
+// "Mechanical KeyboardElectronics"). An element with look-alikes elsewhere on the page gets the text of the largest
+// container that holds it but none of its look-alikes: the product card, not just the price row next to the button,
+// and not the grid that holds every card.
 const contextOf = (el) => {
-  let n = el.parentElement;
-  for (let depth = 0; n && depth < 4; depth++, n = n.parentElement) {
-    const t = clean(n.textContent);
-    if (t.length > clean(el.textContent).length + 2) return t.slice(0, 160);
+  const own = textOf(el);
+  const hasTwins = !!own && twinsIn(el.getRootNode(), el, own);
+  let found = '';
+  for (let n = el.parentElement, depth = 0; n && depth < 6; depth++, n = n.parentElement) {
+    if (hasTwins && twinsIn(n, el, own)) break;
+    const t = textOf(n);
+    if (t.length > own.length + 2) {
+      found = t;
+      if (!hasTwins) break;
+    }
   }
-  return '';
+  return found.slice(0, 200);
 };
 // Native Node.contains from a fresh frame: shadow-DOM polyfills patch the page's own copy. A real shadow root keeps
 // its elements out of the document tree; a polyfill (LWC synthetic shadow) leaves them in it.
@@ -265,4 +280,9 @@ export function locatorSnippets(m: LocatorCandidate): Record<string, string> {
     snippets.csharpXpath = `By.XPath(${double(m.xpath)})`;
   }
   return snippets;
+}
+
+/** True when the best match is not better than the next one, so the description does not single out one element. */
+export function isAmbiguous(ranked: Array<{ score: number }>): boolean {
+  return ranked.length > 1 && ranked[0].score === ranked[1].score;
 }

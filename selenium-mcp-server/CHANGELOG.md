@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixes
+
+- **`browser_generate_locator` picked the wrong one of several equal buttons.** On a product grid, "the Add to Cart button of the Mechanical Keyboard" returned the first product's button: the page script used only the button's nearest container (the price row) as context, so the product name never counted and every "Add to Cart" scored the same. An element with look-alikes on the page now gets the text of the largest container that holds it but none of the look-alikes (the product card), and the text around an element keeps spaces between elements ("Mechanical Keyboard Electronics", not "Mechanical KeyboardElectronics").
+- **`browser_generate_locator` says when it is not sure.** When several elements fit the description equally well, the result has `ambiguous: true` and asks for a more precise description, instead of silently returning the first one.
+
 ## [3.9.0] - 2026-11-29
 
 ### New Features

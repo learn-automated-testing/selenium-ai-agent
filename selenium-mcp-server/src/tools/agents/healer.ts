@@ -14,7 +14,7 @@ import { chooseReportFormat, reportingFor, sameRunner, singleFileArgs, withRepor
 import { collectRunReport } from '../../reporting/results.js';
 import { getSpecsDir } from '../../utils/paths.js';
 import { extractSelectors, validateSelectorsLive } from '../../utils/selector-validation.js';
-import { collectLocatorCandidates, locatorSnippets, rankCandidates, type LocatorCandidate } from '../../utils/locator-match.js';
+import { collectLocatorCandidates, isAmbiguous, locatorSnippets, rankCandidates, type LocatorCandidate } from '../../utils/locator-match.js';
 import { checkSeleniumRules, findLongerTimeouts, formatRuleViolations } from './selenium-rules.js';
 import { recordTestRun } from '../../utils/test-runs.js';
 import { countDeep } from '../../utils/shadow-dom.js';
@@ -517,8 +517,15 @@ export class BrowserGenerateLocatorTool extends BaseTool {
     const refFor = (css: string) => [...snapshot.elements].find(([, e]) => e.css === css)?.[0];
 
     const [best, ...rest] = ranked;
+    const ambiguous = isAmbiguous(ranked);
     const result = {
-      message: `Generated locator for: ${elementDescription}`,
+      message: ambiguous
+        ? `Not sure which element is meant by "${elementDescription}": ${ranked.filter(m => m.score === best.score).length} ` +
+          'elements fit equally well (see alternatives). The locator below is for the first one on the page. ' +
+          'Describe the element more precisely (the product, row or section it belongs to), or check the alternatives, ' +
+          'before using it in a test.'
+        : `Generated locator for: ${elementDescription}`,
+      ambiguous: ambiguous || undefined,
       element: {
         ref: refFor(best.css),
         tag: best.tag,

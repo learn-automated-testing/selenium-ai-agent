@@ -317,6 +317,21 @@ describe('driver-provision', () => {
       expect(installDirect.called).to.equal(false);
     });
 
+    it('should skip a chromedriver on PATH for another Chrome major and use the matching driver', async () => {
+      const result = await resolveDriver({}, baseDeps({
+        findOnPath: () => '/usr/local/bin/chromedriver',
+        driverMajor: () => 147,
+        findCached: () => DIRECT,
+      }));
+      expect(result.strategy).to.equal('cache');
+      expect(result.driverPath).to.equal(DIRECT);
+    });
+
+    it('should use a chromedriver on PATH whose version matches, or cannot be read', async () => {
+      expect((await resolveDriver({}, baseDeps({ findOnPath: () => '/usr/local/bin/chromedriver', driverMajor: () => 149 }))).strategy).to.equal('path');
+      expect((await resolveDriver({}, baseDeps({ findOnPath: () => '/usr/local/bin/chromedriver', driverMajor: () => null }))).strategy).to.equal('path');
+    });
+
     it('should reuse a cached driver without downloading', async () => {
       const installDirect = sinon.stub().rejects(new Error('should not be called'));
       const result = await resolveDriver({}, baseDeps({

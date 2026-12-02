@@ -63,6 +63,11 @@ const TIMEOUT_PATTERNS: Array<[RegExp, string]> = [
 /** The line with its locators and wait timeouts replaced by placeholders. */
 export function maskLine(line: string): string {
   let out = line.trim();
+  // Selenium 3 → 4 is a locator-only change: find_element_by_id("q") = find_element(By.ID, "q"),
+  // findElementById("q") = findElement(By.id("q")), FindElementById("q") = FindElement(By.Id("q")).
+  out = out
+    .replace(new RegExp(String.raw`\bfind_(elements?)_by_\w+\(\s*` + STRING.replace(/\\1/g, '\\2') + String.raw`\s*\)`, 'g'), 'find_$1(<LOC>)')
+    .replace(new RegExp(String.raw`\b([fF]ind)(Elements?)By\w+\(\s*` + STRING.replace(/\\1/g, '\\3') + String.raw`\s*\)`, 'g'), '$1$2(<LOC>)');
   for (const re of LOCATOR_PATTERNS) out = out.replace(re, '<LOC>');
   for (const [re, by] of TIMEOUT_PATTERNS) out = out.replace(re, by);
   // (By.ID, "x") and tid("x") are the same kind of argument: a locator, with or without a tuple around it.

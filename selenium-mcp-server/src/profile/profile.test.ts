@@ -142,6 +142,13 @@ describe('determinism profiles', () => {
       expect(summarize(classifyHeal(t, t.replace('WebDriverWait(shop.driver, 10)', 'WebDriverWait(shop.driver, 8)')))).to.deep.equal({ wait: 1 });
       expect(summarize(classifyHeal(t, t.replace('[data-testid="cart-button"]', '#cart')))).to.deep.equal({ wait: 1 });
     });
+    it('sees a Selenium 3 to 4 API change as a locator change', () => {
+      const py = 'driver.find_element_by_css_selector(\'[data-testid="x"]\').click()\nrows = driver.find_elements_by_class_name("row")';
+      const py4 = 'driver.find_element(By.CSS_SELECTOR, \'[data-testid="x"]\').click()\nrows = driver.find_elements(By.CLASS_NAME, "row")';
+      expect(summarize(classifyHeal(py, py4))).to.deep.equal({ locator: 2 });
+      expect(summarize(classifyHeal('driver.findElementById("q").click();', 'driver.findElement(By.id("q")).click();'))).to.deep.equal({ locator: 1 });
+      expect(summarize(classifyHeal('driver.FindElementById("q").Click();', 'driver.FindElement(By.Id("q")).Click();'))).to.deep.equal({ locator: 1 });
+    });
     it('sees a locator change through a test-id helper as a locator change', () => {
       const t = 'def test_order(shop):\n    shop.click((By.ID, "placeOrderBtn"))\n    assert not shop.driver.find_elements(By.ID, "success")';
       const fixed = 'def test_order(shop):\n    shop.click(tid("place-order"))\n    assert not shop.driver.find_elements(*tid("payment-success"))';

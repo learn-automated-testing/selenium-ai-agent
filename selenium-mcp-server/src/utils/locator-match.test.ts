@@ -1,6 +1,6 @@
 import { describe, it } from 'mocha';
 import { expect } from 'chai';
-import { locatorSnippets, rankCandidates, type LocatorCandidate } from './locator-match.js';
+import { isAmbiguous, locatorSnippets, rankCandidates, type LocatorCandidate } from './locator-match.js';
 
 const el = (over: Partial<LocatorCandidate>): LocatorCandidate => ({
   tag: 'button', role: '', type: '', text: '', label: '', placeholder: '', name: '', id: '', testId: '',
@@ -32,6 +32,30 @@ describe('browser_generate_locator matching', () => {
 
   it('prefers an element whose test id or label names the kind', () => {
     expect(best('cart button')).to.equal('[data-testid="cart-button"]');
+  });
+
+  it('tells product cards apart by the card text the page script now reports, not only the price row', () => {
+    // What the in-page script reported before the fix: the button's nearest parent, the price row. Every
+    // "Add to Cart" then scored the same and the first card on the page won, whatever product was asked for.
+    const priceRowOnly = [
+      el({ text: 'Add to Cart', testId: 'add-to-cart-5', context: '$59.99Add to Cart', css: '[data-testid="add-to-cart-5"]' }),
+      el({ text: 'Add to Cart', testId: 'add-to-cart-2', context: '$89.99Add to Cart', css: '[data-testid="add-to-cart-2"]' }),
+    ];
+    expect(isAmbiguous(rankCandidates('the Add to Cart button of the Mechanical Keyboard', priceRowOnly))).to.equal(true);
+    // What it reports now: the whole card, with spaces between elements.
+    const card = [
+      el({ text: 'Add to Cart', testId: 'add-to-cart-5', context: 'Bluetooth Headphones Accessories ★ ★ ★ ★ ★ (5) Enjoy wireless freedom and high-quality sound. $59.99 Add to Cart', css: '[data-testid="add-to-cart-5"]' }),
+      el({ text: 'Add to Cart', testId: 'add-to-cart-2', context: 'Mechanical Keyboard Electronics ★ ★ ★ ★ ★ (5) A tactile mechanical keyboard for fast typing. $89.99 Add to Cart', css: '[data-testid="add-to-cart-2"]' }),
+    ];
+    const ranked = rankCandidates('the Add to Cart button of the Mechanical Keyboard', card);
+    expect(ranked[0].css).to.equal('[data-testid="add-to-cart-2"]');
+    expect(isAmbiguous(ranked)).to.equal(false);
+  });
+
+  it('flags a description that fits several elements equally well', () => {
+    expect(isAmbiguous(rankCandidates('Add to Cart button', SHOP))).to.equal(true);
+    expect(isAmbiguous(rankCandidates('search box', SHOP))).to.equal(false);
+    expect(isAmbiguous([])).to.equal(false);
   });
 
   it('returns nothing when nothing fits', () => {

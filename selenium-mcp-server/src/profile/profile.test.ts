@@ -150,6 +150,37 @@ describe('determinism profiles', () => {
       fs.writeFileSync(path.join(root, 'locators.json'), JSON.stringify({ locators: [{ name: 'Buy', locator: 'id=buy' }] }));
       expect(unlockedLocators(TEST.replace('"add-3"', '"buy"'), await loadAllowedLocators({ plan: PLAN(), dir: root }))).to.deep.equal([]);
     });
+    it('reads every locator in a cell the planner wrote, and placeholders such as <id>', async () => {
+      const plan = [
+        '# Shop', '', '## Elements', '', '| Element | Locator |', '|---|---|',
+        '| Add to Cart in the grid (per product id) | `[data-testid="add-to-cart-<id>"]` |',
+        '| Place Order / close checkout | `[data-testid="place-order"] / [data-testid="close-checkout"]` |',
+        '| Payment method | `[data-testid="payment-credit-card"] / payment-paypal / payment-ideal` |',
+        '| Billing fields | `[data-testid="billing-firstname"] … [data-testid="billing-country"]` |',
+        '| Search / clear | `#q` / `#clear` |',
+        '', '## Test Scenarios', '',
+      ].join('\n');
+      expect(planElementLocators(plan)).to.deep.equal([
+        '[data-testid="add-to-cart-<id>"]',
+        '[data-testid="place-order"]', '[data-testid="close-checkout"]',
+        '[data-testid="payment-credit-card"]', '[data-testid="payment-paypal"]', '[data-testid="payment-ideal"]',
+        '[data-testid="billing-firstname"]', '[data-testid="billing-country"]',
+        '#q', '#clear',
+      ]);
+      const allowed = await loadAllowedLocators({ plan, dir: fs.mkdtempSync(path.join(root, 'cells-')) });
+      const code = [
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-2"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-10"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="place-order"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="payment-ideal"]\').click()',
+        'driver.find_element(By.ID, "clear").click()',
+      ].join('\n');
+      expect(unlockedLocators(code, allowed)).to.deep.equal([]);
+      // A placeholder stands for one name or number, not for any selector.
+      const wider = 'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-2"] ~ button\')';
+      expect(unlockedLocators(wider, allowed).map(l => l.value)).to.deep.equal(['[data-testid="add-to-cart-2"] ~ button']);
+      expect(unlockedLocators('driver.find_element(By.CSS_SELECTOR, \'[data-testid="billing-email"]\')', allowed)).to.have.length(1);
+    });
     it('hashes a plan without its review status, so approving it does not change it', () => {
       expect(specHash(PLAN('draft'))).to.equal(specHash(PLAN('approved')));
       expect(specHash(PLAN())).not.to.equal(specHash(PLAN().replace('A shop.', 'A shop with coupons.')));

@@ -5,6 +5,7 @@
 ### Fixes
 
 - **`browser_generate_locator` picked the wrong one of several equal buttons.** On a product grid, "the Add to Cart button of the Mechanical Keyboard" returned the first product's button: the page script used only the button's nearest container (the price row) as context, so the product name never counted and every "Add to Cart" scored the same. An element with look-alikes on the page now gets the text of the largest container that holds it but none of the look-alikes (the product card), and the text around an element keeps spaces between elements ("Mechanical Keyboard Electronics", not "Mechanical KeyboardElectronics").
+- **Locked locators (`strict`) read the plan's Elements table as the planner writes it.** A cell with several locators (`` `[data-testid="place-order"] / [data-testid="close-checkout"]` ``, `` `#q` / `#clear` ``, a short form `` `[data-testid="payment-credit-card"] / payment-paypal` ``, a range's two ends) was read as one locator, so `strict` refused locators the approved plan names. A placeholder such as `[data-testid="add-to-cart-<id>"]` now allows that locator for every product id (one name or number, never a wider selector).
 - **`browser_generate_locator` says when it is not sure.** When several elements fit the description equally well, the result has `ambiguous: true` and asks for a more precise description, instead of silently returning the first one.
 
 ## [3.9.0] - 2026-11-29

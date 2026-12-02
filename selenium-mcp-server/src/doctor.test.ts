@@ -8,6 +8,8 @@ describe('doctor', () => {
     detectChrome: () => ({ version: '149.0.7827.155', major: 149 }),
     findCached: () => '/cache/chromedriver/win64/149.0.7827.155/chromedriver.exe',
     findOnPath: () => null,
+    // Never read a real driver: CI runners have a chromedriver at /usr/bin of their own version.
+    driverMajor: () => null,
     override: null,
     inspectManager: () => ({ path: '/sw/bin/macos/selenium-manager', exists: true, executable: true }),
     probe: async () => true,

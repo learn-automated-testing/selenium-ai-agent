@@ -283,6 +283,8 @@ describe('driver-provision', () => {
         installDirect: async () => { throw new Error('direct download disabled in test'); },
         runManager: () => MANAGER,
         validate: () => true,
+        // Never run a real driver: CI runners have a chromedriver on PATH of their own version.
+        driverMajor: () => null,
         removeEntry: () => undefined,
         sleep: async () => undefined,
         ...over,

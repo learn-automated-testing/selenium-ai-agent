@@ -13,7 +13,7 @@ import { GeneratorWriteTestTool } from '../tools/agents/generator.js';
 import { HealerFixTestTool } from '../tools/agents/healer.js';
 import { VerifyTestStabilityTool, type Runner } from '../tools/agents/verify.js';
 import { AgentProfileTool } from '../tools/agents/profile-tool.js';
-import { readManifest, findManifest } from '../types/manifest.js';
+import { readManifest, findManifest, rebaseManifest } from '../types/manifest.js';
 
 const ctx = { generatorFramework: undefined, clearRecording: () => undefined } as never;
 
@@ -124,6 +124,36 @@ describe('determinism profiles', () => {
       expect(summarize(classifyHeal(robot, robot.replace('id=login', 'css:[data-testid="login"]')))).to.deep.equal({ locator: 1 });
       expect(summarize(classifyHeal(robot, robot.replace('Welcome', 'Hello')))).to.deep.equal({ assertion: 2 });
     });
+    it('sees an expected value inside a wait as an assertion, not as a wait', () => {
+      const t = [
+        'def test_add_from_grid(shop):',
+        '    shop.add_to_cart(2)',
+        '    shop.wait_for_cart(1, "$89.99")',
+        '    WebDriverWait(shop.driver, 10).until(EC.text_to_be_present_in_element((By.CSS_SELECTOR, \'[data-testid="cart-button"]\'), "1 items"))',
+      ].join('\n');
+      // The cart bug healed into a green test: the expected count and price change inside a wait helper.
+      const healed = classifyHeal(t, t.replace('shop.wait_for_cart(1, "$89.99")', 'shop.wait_for_cart(0, "$0.00")'));
+      expect(summarize(healed)).to.deep.equal({ assertion: 1 });
+      expect(checkHealPolicy('locators-only', healed).ok).to.equal(false);
+      expect(checkHealPolicy('assertions-need-approval', healed).ok).to.equal(false);
+      expect(summarize(classifyHeal(t, t.replace('"1 items")', '"0 items")')))).to.deep.equal({ assertion: 1 });
+      expect(summarize(classifyHeal(t, t.replace('    shop.wait_for_cart(1, "$89.99")\n', '')))).to.deep.equal({ assertion: 1 });
+      // Timeouts and locators in a wait stay a wait.
+      expect(summarize(classifyHeal(t, t.replace('WebDriverWait(shop.driver, 10)', 'WebDriverWait(shop.driver, 8)')))).to.deep.equal({ wait: 1 });
+      expect(summarize(classifyHeal(t, t.replace('[data-testid="cart-button"]', '#cart')))).to.deep.equal({ wait: 1 });
+    });
+    it('sees a Selenium 3 to 4 API change as a locator change', () => {
+      const py = 'driver.find_element_by_css_selector(\'[data-testid="x"]\').click()\nrows = driver.find_elements_by_class_name("row")';
+      const py4 = 'driver.find_element(By.CSS_SELECTOR, \'[data-testid="x"]\').click()\nrows = driver.find_elements(By.CLASS_NAME, "row")';
+      expect(summarize(classifyHeal(py, py4))).to.deep.equal({ locator: 2 });
+      expect(summarize(classifyHeal('driver.findElementById("q").click();', 'driver.findElement(By.id("q")).click();'))).to.deep.equal({ locator: 1 });
+      expect(summarize(classifyHeal('driver.FindElementById("q").Click();', 'driver.FindElement(By.Id("q")).Click();'))).to.deep.equal({ locator: 1 });
+    });
+    it('sees a locator change through a test-id helper as a locator change', () => {
+      const t = 'def test_order(shop):\n    shop.click((By.ID, "placeOrderBtn"))\n    assert not shop.driver.find_elements(By.ID, "success")';
+      const fixed = 'def test_order(shop):\n    shop.click(tid("place-order"))\n    assert not shop.driver.find_elements(*tid("payment-success"))';
+      expect(summarize(classifyHeal(t, fixed))).to.deep.equal({ locator: 2 });
+    });
     it('applies the policies', () => {
       const assertion = classifyHeal(TEST, TEST.replace('"1 items"', '"0 items"'));
       expect(checkHealPolicy('free', assertion).ok).to.equal(true);
@@ -150,6 +180,37 @@ describe('determinism profiles', () => {
       fs.writeFileSync(path.join(root, 'locators.json'), JSON.stringify({ locators: [{ name: 'Buy', locator: 'id=buy' }] }));
       expect(unlockedLocators(TEST.replace('"add-3"', '"buy"'), await loadAllowedLocators({ plan: PLAN(), dir: root }))).to.deep.equal([]);
     });
+    it('reads every locator in a cell the planner wrote, and placeholders such as <id>', async () => {
+      const plan = [
+        '# Shop', '', '## Elements', '', '| Element | Locator |', '|---|---|',
+        '| Add to Cart in the grid (per product id) | `[data-testid="add-to-cart-<id>"]` |',
+        '| Place Order / close checkout | `[data-testid="place-order"] / [data-testid="close-checkout"]` |',
+        '| Payment method | `[data-testid="payment-credit-card"] / payment-paypal / payment-ideal` |',
+        '| Billing fields | `[data-testid="billing-firstname"] … [data-testid="billing-country"]` |',
+        '| Search / clear | `#q` / `#clear` |',
+        '', '## Test Scenarios', '',
+      ].join('\n');
+      expect(planElementLocators(plan)).to.deep.equal([
+        '[data-testid="add-to-cart-<id>"]',
+        '[data-testid="place-order"]', '[data-testid="close-checkout"]',
+        '[data-testid="payment-credit-card"]', '[data-testid="payment-paypal"]', '[data-testid="payment-ideal"]',
+        '[data-testid="billing-firstname"]', '[data-testid="billing-country"]',
+        '#q', '#clear',
+      ]);
+      const allowed = await loadAllowedLocators({ plan, dir: fs.mkdtempSync(path.join(root, 'cells-')) });
+      const code = [
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-2"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-10"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="place-order"]\').click()',
+        'driver.find_element(By.CSS_SELECTOR, \'[data-testid="payment-ideal"]\').click()',
+        'driver.find_element(By.ID, "clear").click()',
+      ].join('\n');
+      expect(unlockedLocators(code, allowed)).to.deep.equal([]);
+      // A placeholder stands for one name or number, not for any selector.
+      const wider = 'driver.find_element(By.CSS_SELECTOR, \'[data-testid="add-to-cart-2"] ~ button\')';
+      expect(unlockedLocators(wider, allowed).map(l => l.value)).to.deep.equal(['[data-testid="add-to-cart-2"] ~ button']);
+      expect(unlockedLocators('driver.find_element(By.CSS_SELECTOR, \'[data-testid="billing-email"]\')', allowed)).to.have.length(1);
+    });
     it('hashes a plan without its review status, so approving it does not change it', () => {
       expect(specHash(PLAN('draft'))).to.equal(specHash(PLAN('approved')));
       expect(specHash(PLAN())).not.to.equal(specHash(PLAN().replace('A shop.', 'A shop with coupons.')));
@@ -157,12 +218,42 @@ describe('determinism profiles', () => {
   });
 
   describe('manifest lookup', () => {
+    it('reads a manifest written on another machine relative to where it is now', () => {
+      const m = {
+        version: 1 as const, projectRoot: '/Users/alice/shop', baseUrl: '', framework: 'selenium-python-pytest', runCommand: null, configFile: null,
+        tests: [{ file: '/Users/alice/shop/tests/cart/test_add.py', framework: 'selenium-python-pytest', createdAt: '' },
+          { file: '/elsewhere/test_x.py', framework: 'selenium-python-pytest', createdAt: '' }],
+        seedTests: [{ file: 'C:\\Users\\alice\\shop\\tests\\conftest.py', framework: 'selenium-python-pytest', description: '', createdAt: '' }],
+        updatedAt: '',
+      };
+      const here = path.join(root, 'checkout');
+      const r = rebaseManifest(m, here);
+      expect(r.projectRoot).to.equal(here);
+      expect(r.tests[0].file).to.equal(path.join(here, 'tests', 'cart', 'test_add.py'));
+      expect(r.tests[1].file).to.equal('/elsewhere/test_x.py');
+      const win = rebaseManifest({ ...m, projectRoot: 'C:\\Users\\alice\\shop' }, here);
+      expect(win.seedTests![0].file).to.equal(path.join(here, 'tests', 'conftest.py'));
+      expect(rebaseManifest(m, '/Users/alice/shop')).to.equal(m);
+    });
     it('stops at the filesystem root when there is no manifest (C:\\ on Windows, / elsewhere)', async () => {
       expect(await findManifest(path.join(root, 'tests', 'test_cart.py'))).to.equal(null);
     });
   });
 
   describe('mutants', () => {
+    it('changes an expected value a wait waits for, and never a separator or script', () => {
+      const t = [
+        'def test_add_from_grid(shop):',
+        '    assert "Search Results (10 products)" in " ".join(heading.split())',
+        '    shop.wait_for_cart(1, "$89.99")',
+        '    WebDriverWait(shop.driver, 5).until(lambda d: d.execute_script("return arguments[0].validationMessage;", el))',
+        '    WebDriverWait(shop.driver, 10).until(EC.visibility_of_element_located((By.ID, "x")))',
+      ].join('\n');
+      expect(assertionMutants(t, 'test_x.py', 10).map(m => m.after)).to.deep.equal([
+        'assert "Search Results (10 products)__mutated__" in " ".join(heading.split())',
+        'shop.wait_for_cart(1, "$89.99__mutated__")',
+      ]);
+    });
     it('changes the expected value, never the locator', () => {
       const [m] = assertionMutants(TEST, 'test_cart.py');
       expect(m.after).to.equal('assert cart.text == "1 items__mutated__"');

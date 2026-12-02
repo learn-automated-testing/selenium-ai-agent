@@ -20,6 +20,10 @@ export interface Mutant {
 }
 
 const ASSERTION = /^\s*assert\b|\bassert\w*\s*\(|\bexpect\s*\(|\.should\b|\bAssert\.\w+\(|\bassertThat\(|\.to(?:Be|Equal|Have|Contain|Match)\w*\(|\bverify\w*\(/;
+/** A wait that waits for an expected value is a check too: wait_for_cart(1, "$89.99"), text_to_be_present_in_element(..., "1 items"). */
+const WAIT = /\bwait\w*\(|\.until\(|\bwaitUntil\(|\bwaitFor\w*\(/i;
+/** Strings passed to a script are code, not expected values. */
+const SCRIPT_CONTEXT = /(?:execute_script|executeScript|ExecuteScript|execute_async_script|executeAsyncScript)\(\s*$/;
 const ROBOT_ASSERTION = /^\s{2,}(?:Page Should Contain|Element Should Contain|Element Text Should Be|Title Should Be|Should Be Equal(?: As \w+)?|Should Contain|Textfield Value Should Be|Location Should (?:Be|Contain)|Wait Until Page Contains|Wait Until Element Contains)\b/;
 const STRING = /(['"])((?:\\.|(?!\1).)*)\1/g;
 const NUMBER = /(?<![\w."'#-])(\d+)(?![\w."'])/g;
@@ -45,10 +49,15 @@ function mutateLine(text: string, robot: boolean): string | null {
     parts[last] = parts[last].replace(/\s*$/, m => MUTATION_MARK + m);
     return parts.join('');
   }
-  if (!ASSERTION.test(text)) return null;
-  // The last string that looks like an expected value (not a locator), else the last stand-alone number.
+  const isWait = !ASSERTION.test(text) && WAIT.test(text);
+  if (!ASSERTION.test(text) && !isWait) return null;
+  // The last string that looks like an expected value (not a locator, not script code, not a separator such as
+  // " ".join(...)), else the last stand-alone number.
   const strings = [...text.matchAll(STRING)]
-    .filter(m => m[2] && !LOCATORISH.test(m[2]) && !LOCATOR_CONTEXT.test(text.slice(0, m.index!)));
+    .filter(m => m[2] && m[2].trim() && !LOCATORISH.test(m[2]) && !LOCATOR_CONTEXT.test(text.slice(0, m.index!)) &&
+      !SCRIPT_CONTEXT.test(text.slice(0, m.index!)) && !/^\s*\.\w+\(/.test(text.slice(m.index! + m[0].length)));
+  // A wait without an expected value (visibility, clickable) checks nothing to mutate; and its timeout is no expected value.
+  if (isWait && !strings.length) return null;
   if (strings.length) {
     const m = strings[strings.length - 1];
     const at = m.index! + m[0].length - 1;

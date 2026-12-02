@@ -8,6 +8,8 @@ describe('doctor', () => {
     detectChrome: () => ({ version: '149.0.7827.155', major: 149 }),
     findCached: () => '/cache/chromedriver/win64/149.0.7827.155/chromedriver.exe',
     findOnPath: () => null,
+    // Never read a real driver: CI runners have a chromedriver at /usr/bin of their own version.
+    driverMajor: () => null,
     override: null,
     inspectManager: () => ({ path: '/sw/bin/macos/selenium-manager', exists: true, executable: true }),
     probe: async () => true,
@@ -19,6 +21,21 @@ describe('doctor', () => {
     const report = await runDoctor(happy);
     expect(report.ok).to.equal(true);
     expect(report.checks.find((c) => c.name === 'Chrome installed')!.ok).to.equal(true);
+  });
+
+  it('should not pass a chromedriver on PATH for another Chrome major', async () => {
+    const report = await runDoctor({ ...happy, findOnPath: () => '/usr/bin/chromedriver', driverMajor: (p) => (p === '/usr/bin/chromedriver' ? 147 : null) });
+    const plan = report.checks.find((c) => c.name === 'Driver provisioning plan')!;
+    expect(plan.detail).to.include('strategy: cache').and.include('skipped /usr/bin/chromedriver: ChromeDriver 147, Chrome is 149');
+    expect(report.ok).to.equal(true);
+  });
+
+  it('should fail when SE_CHROMEDRIVER points at a driver for another Chrome major', async () => {
+    const report = await runDoctor({ ...happy, override: '/opt/chromedriver', driverMajor: () => 147 });
+    const plan = report.checks.find((c) => c.name === 'Driver provisioning plan')!;
+    expect(plan.ok).to.equal(false);
+    expect(plan.fix).to.include('ChromeDriver 149');
+    expect(report.ok).to.equal(false);
   });
 
   it('should show the resolved Selenium Manager path when it is executable', async () => {

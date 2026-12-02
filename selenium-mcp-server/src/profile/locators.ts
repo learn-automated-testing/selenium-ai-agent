@@ -82,7 +82,42 @@ function spellings(locator: string): string[] {
 
 export interface AllowedLocators {
   values: Set<string>;
+  /** Locators with a placeholder, such as [data-testid="add-to-cart-<id>"]: one per product, row or item. */
+  patterns?: RegExp[];
   sources: string[];
+}
+
+/** A locator with a <placeholder> as a pattern: [data-testid="add-to-cart-<id>"] allows add-to-cart-2, add-to-cart-10. */
+function placeholderPattern(locator: string): RegExp | null {
+  if (!/<[\w -]+>/.test(locator)) return null;
+  const parts = locator.split(/<[\w -]+>/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${parts.join('[\\w-]+')}$`);
+}
+
+/**
+ * One cell of the Elements table can hold several locators: "`#a` / `#b`", "`[data-testid="x"] / [data-testid="y"]`",
+ * a range "`[data-testid="first"] … [data-testid="last"]`" (both ends) or a short form "`[data-testid="pay-card"] / pay-ideal`"
+ * (the same attribute with another value).
+ */
+function cellLocators(cell: string): string[] {
+  const spans = [...cell.matchAll(/`([^`]+)`/g)].map(m => m[1]);
+  const out: string[] = [];
+  for (const span of spans.length ? spans : [cell]) {
+    let attr: string | null = null;
+    for (const raw of span.split(/\s+(?:\/|…|\.\.\.)\s+/)) {
+      const part = raw.trim();
+      if (!part) continue;
+      const bare = /^[A-Za-z0-9][\w-]*$/.test(part);
+      if (bare && attr) {
+        out.push(`[${attr}="${part}"]`);
+        continue;
+      }
+      const a = /^\[([\w-]+)=["']?[^"'\]]*["']?\]$/.exec(part);
+      attr = a ? a[1] : null;
+      out.push(part);
+    }
+  }
+  return out;
 }
 
 /** The "Elements" table of a plan rendered by planner_save_plan: | Element | `locator` |. */
@@ -93,8 +128,8 @@ export function planElementLocators(plan: string): string[] {
   const out: string[] = [];
   for (const line of rest) {
     if (/^##\s/.test(line)) break;
-    const m = /^\|.*?\|\s*`(.+)`\s*\|\s*$/.exec(line.replace(/\\\|/g, '\u0001'));
-    if (m) out.push(m[1].replace(/\u0001/g, '|'));
+    const m = /^\|.*?\|\s*(`.+`)\s*\|\s*$/.exec(line.replace(/\\\|/g, '\u0001'));
+    if (m) out.push(...cellLocators(m[1].replace(/\u0001/g, '|')));
   }
   return out;
 }
@@ -131,12 +166,16 @@ export async function loadAllowedLocators(opts: { plan?: string; dir?: string } 
     if (n) sources.push(`taught selectors (${n})`);
   } catch { /* none taught */ }
 
-  return { values, sources };
+  const patterns = [...values].map(placeholderPattern).filter((p): p is RegExp => p !== null);
+  return { values, patterns, sources };
 }
 
 /** The locators in the code that are not in the locked set. */
 export function unlockedLocators(code: string, allowed: AllowedLocators): FoundLocator[] {
-  return extractLocators(code).filter(l => !allowed.values.has(normQuotes(l.value)));
+  return extractLocators(code).filter(l => {
+    const v = normQuotes(l.value);
+    return !allowed.values.has(v) && !(allowed.patterns ?? []).some(p => p.test(v));
+  });
 }
 
 export function lockedLocatorsMessage(missing: FoundLocator[], allowed: AllowedLocators, what: 'Test' | 'Fix'): string {

@@ -15,6 +15,8 @@ export const AUDIT_FILENAME = '.agent-audit.jsonl';
 export type AuditEvent =
   | 'profile_changed'
   | 'plan_approved'
+  | 'plan_changes_requested'
+  | 'plan_reopened'
   | 'test_written'
   | 'test_refused'
   | 'heal_applied'

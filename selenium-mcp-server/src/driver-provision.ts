@@ -375,6 +375,17 @@ export function findChromedriverOnPath(): string | null {
   return first && isValidDriverBinary(first) ? first : null;
 }
 
+/**
+ * The major version of a chromedriver binary ("ChromeDriver 147.0.7727.24 (...)" → 147), or null when it can't
+ * be read. A driver for another Chrome major starts no session ("This version of ChromeDriver only supports
+ * Chrome version 147"), so a driver found on PATH is only used when it matches the installed Chrome.
+ */
+export function driverMajor(driverPath: string): number | null {
+  const out = tryCommand(driverPath, ['--version']);
+  const m = out ? /ChromeDriver\s+(\d+)\./i.exec(out) : null;
+  return m ? Number(m[1]) : null;
+}
+
 // ---------------------------------------------------------------------------
 // Orchestration
 // ---------------------------------------------------------------------------
@@ -388,6 +399,8 @@ export interface ResolveDeps {
   installDirect: (version: string) => Promise<string>;
   runManager: (env: NodeJS.ProcessEnv) => string;
   validate: (path: string) => boolean;
+  /** Major version of a driver binary, or null when unknown. */
+  driverMajor: (path: string) => number | null;
   removeEntry: (path: string) => void;
   sleep: (ms: number) => Promise<void>;
 }
@@ -411,6 +424,7 @@ function defaultDeps(timeoutMs: number): ResolveDeps {
     installDirect: (version) => installChromedriver(version),
     runManager: (env) => runManager(env, timeoutMs),
     validate: isValidDriverBinary,
+    driverMajor,
     removeEntry: removeCacheEntry,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
@@ -445,13 +459,17 @@ export async function resolveDriver(
     return { driverPath: override, fromCache: true, strategy: 'override' };
   }
 
-  // 2. A chromedriver already on PATH — no network.
+  const chrome = d.detectChrome();
+
+  // 2. A chromedriver already on PATH — no network. Skipped when it is for another Chrome major (an old driver on
+  // PATH is common on managed machines): it would start no session, so the matching driver is used instead.
   const onPath = d.findOnPath();
   if (onPath && d.validate(onPath)) {
-    return { driverPath: onPath, fromCache: true, strategy: 'path' };
+    const major = d.driverMajor(onPath);
+    if (!chrome || major === null || major === chrome.major) {
+      return { driverPath: onPath, fromCache: true, strategy: 'path' };
+    }
   }
-
-  const chrome = d.detectChrome();
 
   // 3. Cached driver matching the installed Chrome major — no network.
   if (chrome) {

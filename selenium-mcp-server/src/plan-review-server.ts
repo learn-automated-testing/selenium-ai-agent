@@ -16,6 +16,8 @@ import { isPlanMarkdown, planReviewRequired, withPlanStatus, withReviewComments,
 import { renderOverviewPage, renderPlanPage, statusPill, type OverviewRow, type ScenarioResult } from './plan-pages.js';
 import { readManifest } from './types/manifest.js';
 import { readTestRuns } from './utils/test-runs.js';
+import { audit } from './profile/audit.js';
+import { specHash } from './profile/locators.js';
 
 let server: http.Server | null = null;
 let base = '';
@@ -231,6 +233,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
       return send(res, 400, 'application/json', '{"error":"Unknown decision"}');
     }
     await fs.writeFile(file, updated);
+    // Under guided and strict every review decision goes into the audit log, like an approval in the chat does.
+    if (body.decision === 'approve') audit({ event: 'plan_approved', file, specHash: specHash(updated), approval: 'in the review page' });
+    else if (body.decision === 'changes') audit({ event: 'plan_changes_requested', file, specHash: specHash(updated), comments: comments.length });
+    else audit({ event: 'plan_reopened', file, specHash: specHash(updated) });
     await writeStaticPages().catch(() => undefined);
     return send(res, 200, 'application/json', JSON.stringify({ message, status: planStatus(updated), pill: statusPill(planStatus(updated)) }));
   }

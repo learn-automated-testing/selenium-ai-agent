@@ -6,6 +6,7 @@ import {
   detectChromeVersion,
   findCachedDriver,
   findChromedriverOnPath,
+  driverMajor,
   getSeleniumCacheDir,
   inspectSeleniumManager,
   type ChromeInfo,
@@ -39,6 +40,8 @@ export interface DoctorDeps {
   detectChrome: () => ChromeInfo | null;
   findCached: (major: number) => string | null;
   findOnPath: () => string | null;
+  /** Major version of a driver binary, or null when unknown. */
+  driverMajor: (path: string) => number | null;
   override: string | null;
   inspectManager: () => ManagerInfo;
   probe: (host: string, port: number, timeoutMs: number) => Promise<boolean>;
@@ -89,10 +92,34 @@ function checkProvisionPlan(
   override: string | null,
   onPath: string | null,
   cached: string | null,
+  majorOf: (path: string) => number | null = () => null,
 ): DoctorCheck {
   let strategy: string;
   let driver: string;
   let url: string | null = null;
+  const notes: string[] = [];
+  const mismatch = (p: string | null): number | null => {
+    if (!p || !chrome) return null;
+    const m = majorOf(p);
+    return m !== null && m !== chrome.major ? m : null;
+  };
+
+  // SE_CHROMEDRIVER is the user's explicit choice and is used as it is: a wrong version starts no session.
+  const overrideMajor = mismatch(override);
+  if (override && overrideMajor !== null) {
+    return {
+      name: 'Driver provisioning plan',
+      ok: false,
+      detail: `strategy: override\n     driver: ${override}\n     ChromeDriver ${overrideMajor} does not match Chrome ${chrome!.major}: no session can start`,
+      fix: `Point SE_CHROMEDRIVER at a ChromeDriver ${chrome!.major} (or unset it, so the matching driver is downloaded).`,
+    };
+  }
+  // A driver on PATH for another Chrome major is skipped, as resolveDriver does.
+  const pathMajor = mismatch(onPath);
+  if (onPath && pathMajor !== null) {
+    notes.push(`skipped ${onPath}: ChromeDriver ${pathMajor}, Chrome is ${chrome!.major}`);
+    onPath = null;
+  }
 
   if (override) {
     strategy = 'override';
@@ -118,7 +145,7 @@ function checkProvisionPlan(
     driver = '(resolved by Selenium Manager)';
   }
 
-  const detail = [`strategy: ${strategy}`, `driver: ${driver}`, url ? `url: ${url}` : null]
+  const detail = [`strategy: ${strategy}`, `driver: ${driver}`, url ? `url: ${url}` : null, ...notes]
     .filter(Boolean)
     .join('\n     ');
 
@@ -226,6 +253,7 @@ function defaultDeps(): DoctorDeps {
     detectChrome: detectChromeVersion,
     findCached: (major) => findCachedDriver(major),
     findOnPath: findChromedriverOnPath,
+    driverMajor,
     override: process.env.SE_CHROMEDRIVER?.trim() || null,
     inspectManager: inspectSeleniumManager,
     probe: tcpProbe,
@@ -249,7 +277,7 @@ export async function runDoctor(deps: Partial<DoctorDeps> = {}): Promise<DoctorR
   const checks: DoctorCheck[] = [
     checkManager(d.inspectManager()),
     checkChrome(chrome),
-    checkProvisionPlan(chrome, d.override, onPath, cached),
+    checkProvisionPlan(chrome, d.override, onPath, cached, d.driverMajor),
     ...(await checkHosts(d.proxy, d.probe)),
     checkCache(d.cacheDir),
     checkOutputDir(d.outputDir),

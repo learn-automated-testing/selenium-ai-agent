@@ -283,6 +283,8 @@ describe('driver-provision', () => {
         installDirect: async () => { throw new Error('direct download disabled in test'); },
         runManager: () => MANAGER,
         validate: () => true,
+        // Never run a real driver: CI runners have a chromedriver on PATH of their own version.
+        driverMajor: () => null,
         removeEntry: () => undefined,
         sleep: async () => undefined,
         ...over,
@@ -315,6 +317,21 @@ describe('driver-provision', () => {
 
       expect(result.strategy).to.equal('path');
       expect(installDirect.called).to.equal(false);
+    });
+
+    it('should skip a chromedriver on PATH for another Chrome major and use the matching driver', async () => {
+      const result = await resolveDriver({}, baseDeps({
+        findOnPath: () => '/usr/local/bin/chromedriver',
+        driverMajor: () => 147,
+        findCached: () => DIRECT,
+      }));
+      expect(result.strategy).to.equal('cache');
+      expect(result.driverPath).to.equal(DIRECT);
+    });
+
+    it('should use a chromedriver on PATH whose version matches, or cannot be read', async () => {
+      expect((await resolveDriver({}, baseDeps({ findOnPath: () => '/usr/local/bin/chromedriver', driverMajor: () => 149 }))).strategy).to.equal('path');
+      expect((await resolveDriver({}, baseDeps({ findOnPath: () => '/usr/local/bin/chromedriver', driverMajor: () => null }))).strategy).to.equal('path');
     });
 
     it('should reuse a cached driver without downloading', async () => {

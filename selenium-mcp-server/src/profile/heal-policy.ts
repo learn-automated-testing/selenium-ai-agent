@@ -13,7 +13,8 @@ import type { HealPolicy } from './profile.js';
 
 export type ChangeKind =
   | 'locator'       // a locator changed, nothing else on the line
-  | 'wait'          // a wait added, removed or changed (timeout raises are checked by Selenium's rules)
+  | 'wait'          // a wait added, removed or changed (timeout raises are checked by Selenium's rules); a wait for an
+                    // expected value ("1 items") whose value changes or goes is an assertion
   | 'assertion'     // an assertion or expected value added, removed or changed
   | 'step-removed'  // an action on the page removed (click, type, navigate, ...)
   | 'step-added'    // an action on the page added
@@ -48,6 +49,8 @@ const LOCATOR_PATTERNS: RegExp[] = [
   // Robot Framework locators: id=x  css:x  xpath=//x  (up to the next double space or end)
   /\b(?:id|css|xpath|name|class|link|partial link|tag|dom|data-testid)[:=]\S+/g,
   /(?<=\s{2}|\t)\/\/\S+/g,
+  // Test-id helpers in a seed or page object: tid("x"), test_id('x'), byTestId("x")
+  new RegExp(String.raw`\b(?:tid|testid|test_id|by_test_id|byTestId|testId)\(\s*` + STRING + String.raw`\s*\)`, 'gi'),
 ];
 
 const TIMEOUT_PATTERNS: Array<[RegExp, string]> = [
@@ -60,9 +63,27 @@ const TIMEOUT_PATTERNS: Array<[RegExp, string]> = [
 /** The line with its locators and wait timeouts replaced by placeholders. */
 export function maskLine(line: string): string {
   let out = line.trim();
+  // Selenium 3 → 4 is a locator-only change: find_element_by_id("q") = find_element(By.ID, "q"),
+  // findElementById("q") = findElement(By.id("q")), FindElementById("q") = FindElement(By.Id("q")).
+  out = out
+    .replace(new RegExp(String.raw`\bfind_(elements?)_by_\w+\(\s*` + STRING.replace(/\\1/g, '\\2') + String.raw`\s*\)`, 'g'), 'find_$1(<LOC>)')
+    .replace(new RegExp(String.raw`\b([fF]ind)(Elements?)By\w+\(\s*` + STRING.replace(/\\1/g, '\\3') + String.raw`\s*\)`, 'g'), '$1$2(<LOC>)');
   for (const re of LOCATOR_PATTERNS) out = out.replace(re, '<LOC>');
   for (const [re, by] of TIMEOUT_PATTERNS) out = out.replace(re, by);
+  // (By.ID, "x") and tid("x") are the same kind of argument: a locator, with or without a tuple around it.
+  // shop.click((By.ID, "x")) = shop.click(tid("x")); find_element(*tid("x")) = find_element(By.ID, "x").
+  out = out.replace(/\(\s*\(\s*<LOC>\s*\)\s*\)/g, '(<LOC>)').replace(/\*\s*<LOC>/g, '<LOC>');
   return out.replace(/\s+/g, ' ');
+}
+
+/** The masked line with its remaining literals (expected values: texts, counts, prices) replaced too. */
+function valueMask(masked: string): string {
+  return masked.replace(new RegExp(STRING, 'g'), '<V>').replace(/(?<![\w.<])-?\d+(?:\.\d+)?\b/g, '<V>');
+}
+
+/** Does this wait carry an expected value (a text, count or price it waits for)? Then it checks something. */
+function waitsForValue(l: { masked: string }): boolean {
+  return valueMask(l.masked) !== l.masked;
 }
 
 const COMMENT = /^(#|\/\/|\/\*|\*|\*\/|"""|''')/;
@@ -126,6 +147,23 @@ export function classifyHeal(oldCode: string, newCode: string): Change[] {
       unpairedRemoved.push(r);
     }
   }
+
+  // A wait that waits for an expected value ("1 items", "$89.99") is a check: changing or removing that value changes
+  // what the test checks, just like an assertion. wait_for_cart(1, "$89.99") -> wait_for_cart(0, "$0.00") is an
+  // expected value, not a wait.
+  const stillRemoved: Line[] = [];
+  for (const r of unpairedRemoved) {
+    if (r.group !== 'wait' || !waitsForValue(r)) { stillRemoved.push(r); continue; }
+    const i = unpairedAdded.findIndex(a => a.group === 'wait' && valueMask(a.masked) === valueMask(r.masked));
+    if (i >= 0) {
+      const a = unpairedAdded.splice(i, 1)[0];
+      changes.push({ kind: 'assertion', line: a.line, side: 'changed', text: a.text.trim() });
+    } else {
+      changes.push({ kind: 'assertion', line: r.line, side: 'removed', text: r.text.trim() });
+    }
+  }
+  unpairedRemoved.length = 0;
+  unpairedRemoved.push(...stillRemoved);
 
   const kindFor = (l: Line, side: 'removed' | 'added'): ChangeKind => {
     switch (l.group) {

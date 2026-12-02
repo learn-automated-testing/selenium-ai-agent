@@ -217,6 +217,19 @@ describe('determinism profiles', () => {
   });
 
   describe('mutants', () => {
+    it('changes an expected value a wait waits for, and never a separator or script', () => {
+      const t = [
+        'def test_add_from_grid(shop):',
+        '    assert "Search Results (10 products)" in " ".join(heading.split())',
+        '    shop.wait_for_cart(1, "$89.99")',
+        '    WebDriverWait(shop.driver, 5).until(lambda d: d.execute_script("return arguments[0].validationMessage;", el))',
+        '    WebDriverWait(shop.driver, 10).until(EC.visibility_of_element_located((By.ID, "x")))',
+      ].join('\n');
+      expect(assertionMutants(t, 'test_x.py', 10).map(m => m.after)).to.deep.equal([
+        'assert "Search Results (10 products)__mutated__" in " ".join(heading.split())',
+        'shop.wait_for_cart(1, "$89.99__mutated__")',
+      ]);
+    });
     it('changes the expected value, never the locator', () => {
       const [m] = assertionMutants(TEST, 'test_cart.py');
       expect(m.after).to.equal('assert cart.text == "1 items__mutated__"');

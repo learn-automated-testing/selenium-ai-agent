@@ -3,6 +3,7 @@ import { BaseTool } from '../base.js';
 import { Context } from '../../context.js';
 import { ToolResult, ToolCategory, DiscoveredPageDetail, FormInfo, DiscoveredWorkflow } from '../../types.js';
 import { getTestPlansDir, resolveOutputDir } from '../../utils/paths.js';
+import { withPlanStatus } from '../../utils/plan-review.js';
 
 const schema = z.object({
   explorationIds: z.array(z.string()).min(1).describe('Exploration IDs from parallel_explore results'),
@@ -107,10 +108,12 @@ export class PlannerGeneratePlanTool extends BaseTool {
     try {
       await fs.mkdir(plansDir, { recursive: true });
       const planPath = path.join(plansDir, finalFilename);
-      await fs.writeFile(planPath, markdown);
+      // Like planner_save_plan: every plan starts as a draft, and the generator waits for a person's approval.
+      await fs.writeFile(planPath, withPlanStatus(markdown, 'draft'));
 
       const summary = [
-        `Test plan saved to test-plans/${finalFilename}`,
+        `Test plan saved to test-plans/${finalFilename} as a draft: show it to the user for review. The generator ` +
+          'refuses a draft; after the user approves it, call planner_approve_plan with their words and the plan\'s path.',
         `  Pages: ${allPages.length}, Forms: ${totalForms}, Workflows: ${mergeResult.allWorkflows.length}`,
         `  Test cases: ${totalTestCases}, Sections: ${sections.length}`,
       ].join('\n');

@@ -2,6 +2,10 @@
 
 ## [3.9.1] - 2026-12-02
 
+### Security
+
+- **Dependencies updated for two advisories that `npm audit --audit-level=high` (and the Security workflow) report:** `cross-spawn` 7.0.6 → 7.1.2 (critical, [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m): command injection on Windows when spawning batch files; used by the MCP SDK) and `ws` 8.21.0 → 8.23.1 (high, [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr): memory exhaustion through unbounded pong responses; used by selenium-webdriver). Lockfile only; `npm audit --omit=dev` finds 0 vulnerabilities. Three moderate advisories remain in `glob`/`minimatch` through mocha, a development dependency; fixing them needs mocha 12.
+
 ### Fixes
 
 - **`browser_generate_locator` picked the wrong one of several equal buttons.** On a product grid, "the Add to Cart button of the Mechanical Keyboard" returned the first product's button: the page script used only the button's nearest container (the price row) as context, so the product name never counted and every "Add to Cart" scored the same. An element with look-alikes on the page now gets the text of the largest container that holds it but none of the look-alikes (the product card), and the text around an element keeps spaces between elements ("Mechanical Keyboard Electronics", not "Mechanical KeyboardElectronics").

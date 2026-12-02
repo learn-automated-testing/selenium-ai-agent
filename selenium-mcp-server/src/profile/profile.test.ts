@@ -13,7 +13,7 @@ import { GeneratorWriteTestTool } from '../tools/agents/generator.js';
 import { HealerFixTestTool } from '../tools/agents/healer.js';
 import { VerifyTestStabilityTool, type Runner } from '../tools/agents/verify.js';
 import { AgentProfileTool } from '../tools/agents/profile-tool.js';
-import { readManifest, findManifest } from '../types/manifest.js';
+import { readManifest, findManifest, rebaseManifest } from '../types/manifest.js';
 
 const ctx = { generatorFramework: undefined, clearRecording: () => undefined } as never;
 
@@ -211,6 +211,23 @@ describe('determinism profiles', () => {
   });
 
   describe('manifest lookup', () => {
+    it('reads a manifest written on another machine relative to where it is now', () => {
+      const m = {
+        version: 1 as const, projectRoot: '/Users/alice/shop', baseUrl: '', framework: 'selenium-python-pytest', runCommand: null, configFile: null,
+        tests: [{ file: '/Users/alice/shop/tests/cart/test_add.py', framework: 'selenium-python-pytest', createdAt: '' },
+          { file: '/elsewhere/test_x.py', framework: 'selenium-python-pytest', createdAt: '' }],
+        seedTests: [{ file: 'C:\\Users\\alice\\shop\\tests\\conftest.py', framework: 'selenium-python-pytest', description: '', createdAt: '' }],
+        updatedAt: '',
+      };
+      const here = path.join(root, 'checkout');
+      const r = rebaseManifest(m, here);
+      expect(r.projectRoot).to.equal(here);
+      expect(r.tests[0].file).to.equal(path.join(here, 'tests', 'cart', 'test_add.py'));
+      expect(r.tests[1].file).to.equal('/elsewhere/test_x.py');
+      const win = rebaseManifest({ ...m, projectRoot: 'C:\\Users\\alice\\shop' }, here);
+      expect(win.seedTests![0].file).to.equal(path.join(here, 'tests', 'conftest.py'));
+      expect(rebaseManifest(m, '/Users/alice/shop')).to.equal(m);
+    });
     it('stops at the filesystem root when there is no manifest (C:\\ on Windows, / elsewhere)', async () => {
       expect(await findManifest(path.join(root, 'tests', 'test_cart.py'))).to.equal(null);
     });

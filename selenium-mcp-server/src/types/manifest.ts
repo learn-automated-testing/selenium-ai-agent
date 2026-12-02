@@ -4,6 +4,8 @@
  * the healer needs to run tests without rediscovering the project.
  */
 
+import nodePath from 'path';
+
 export interface RunCommand {
   command: string;
   args: string[];
@@ -74,13 +76,37 @@ export interface SelectorValidationResult {
 
 export const MANIFEST_FILENAME = '.test-manifest.json';
 
+/**
+ * The manifest lives in the project root and stores absolute paths. After a clone to another place (a CI runner,
+ * a colleague's machine, another OS) those paths point nowhere: read them relative to where the manifest is now.
+ * Paths outside the old project root are left alone.
+ */
+export function rebaseManifest(manifest: TestManifest, dir: string): TestManifest {
+  const slash = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const oldRoot = manifest.projectRoot ? slash(manifest.projectRoot) : '';
+  const here = slash(dir);
+  if (!oldRoot || oldRoot === here) return manifest;
+  const move = (file: string): string => {
+    const f = slash(file);
+    if (f !== oldRoot && !f.startsWith(`${oldRoot}/`)) return file;
+    const rest = f.slice(oldRoot.length).replace(/^\//, '');
+    return rest ? nodePath.join(dir, ...rest.split('/')) : dir;
+  };
+  return {
+    ...manifest,
+    projectRoot: dir,
+    tests: (manifest.tests ?? []).map(t => ({ ...t, file: move(t.file) })),
+    ...(manifest.seedTests ? { seedTests: manifest.seedTests.map(t => ({ ...t, file: move(t.file) })) } : {}),
+  };
+}
+
 export async function readManifest(dir: string): Promise<TestManifest | null> {
   const fs = await import('fs/promises');
   const path = await import('path');
   const manifestPath = path.join(dir, MANIFEST_FILENAME);
   try {
     const content = await fs.readFile(manifestPath, 'utf-8');
-    return JSON.parse(content) as TestManifest;
+    return rebaseManifest(JSON.parse(content) as TestManifest, dir);
   } catch {
     return null;
   }
@@ -104,7 +130,7 @@ export async function findManifest(startPath: string): Promise<TestManifest | nu
   for (;;) {
     try {
       const content = await fs.readFile(path.join(dir, MANIFEST_FILENAME), 'utf-8');
-      return JSON.parse(content) as TestManifest;
+      return rebaseManifest(JSON.parse(content) as TestManifest, dir);
     } catch { /* not found, keep walking */ }
     const parent = path.dirname(dir);
     if (parent === dir) return null;
